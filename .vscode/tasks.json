@@ -1,0 +1,29 @@
+{
+  // Ctrl+Shift+B runs "Update words". Terminal → Run Task… lists both tasks.
+  // Uses the Python interpreter selected in VS Code (bottom-right of the status bar).
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Update words",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["update.py"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "always", "panel": "dedicated", "clear": true },
+      "problemMatcher": []
+    },
+    {
+      "label": "Watch spreadsheet",
+      "type": "process",
+      "command": "${command:python.interpreterPath}",
+      "args": ["update.py", "--watch"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "isBackground": true,
+      "presentation": { "reveal": "always", "panel": "dedicated" },
+      "problemMatcher": []
+      // To start watching automatically whenever you open this folder, add:
+      // ,"runOptions": { "runOn": "folderOpen" }
+    }
+  ]
+}

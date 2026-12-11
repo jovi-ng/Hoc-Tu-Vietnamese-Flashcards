@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Học Từ · Vietnamese Flashcards</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <button class="brand" data-nav="home" aria-label="Home">
+      <span class="brand-mark">H</span>
+      <span class="brand-text">Học Từ <small>Vietnamese flashcards</small></span>
+    </button>
+    <nav class="topnav">
+      <button data-nav="home" class="active">Practise</button>
+      <button data-nav="browse">Word list</button>
+      <button data-nav="stats">Progress</button>
+    </nav>
+    <div class="streak" id="streak" title="Daily streak">🔥 <span>0</span></div>
+  </header>
+
+  <main id="app">
+    <!-- HOME -->
+    <section id="view-home" class="view active">
+      <div class="hero">
+        <div>
+          <h1>Chào bạn 👋</h1>
+          <p class="muted" id="hero-sub">Pick a level and some topics, then choose a mode.</p>
+        </div>
+        <div class="today-card">
+          <div><b id="due-count">0</b><span>due for review</span></div>
+          <div><b id="new-count">0</b><span>new in selection</span></div>
+          <div><b id="today-count">0</b><span>reviewed today</span></div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>1 · Level</h2>
+        </div>
+        <div class="levels" id="levels"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>2 · Topics <span class="muted small" id="cat-summary"></span></h2>
+          <div class="row gap">
+            <button class="link" id="cat-all">Select all</button>
+            <button class="link" id="cat-none">Clear</button>
+          </div>
+        </div>
+        <div class="chips" id="categories"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head"><h2>3 · Settings</h2></div>
+        <div class="settings">
+          <label>Direction
+            <select id="opt-direction">
+              <option value="vi-en">Vietnamese → English</option>
+              <option value="en-vi">English → Vietnamese</option>
+              <option value="mix">Mixed</option>
+            </select>
+          </label>
+          <label>Session size
+            <select id="opt-size">
+              <option>10</option><option selected>20</option><option>30</option><option>50</option><option value="9999">All</option>
+            </select>
+          </label>
+          <label>Cards to include
+            <select id="opt-pool">
+              <option value="smart">Due first, then new</option>
+              <option value="new">New only</option>
+              <option value="review">Learned only</option>
+              <option value="weak">Weakest words</option>
+              <option value="all">Everything (shuffled)</option>
+            </select>
+          </label>
+          <label>Voice
+            <select id="opt-voice">
+              <option value="recorded">Recorded (VieNeu)</option>
+              <option value="browser">Browser voice</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="opt-audio" /> Auto-play Vietnamese audio</label>
+        </div>
+      </div>
+
+      <div class="modes">
+        <button class="mode" data-mode="flash">
+          <span class="mode-ico">🃏</span><b>Flashcards</b>
+          <span>Flip, then rate how well you knew it. Spaced repetition decides when you see it again.</span>
+        </button>
+        <button class="mode" data-mode="choice">
+          <span class="mode-ico">🎯</span><b>Multiple choice</b>
+          <span>Pick the right meaning from four. Distractors come from the same topic.</span>
+        </button>
+        <button class="mode" data-mode="type">
+          <span class="mode-ico">⌨️</span><b>Type it</b>
+          <span>Type the answer. Tones count — a toneless match is flagged as “check your tones”.</span>
+        </button>
+        <button class="mode" data-mode="tone">
+          <span class="mode-ico">🎵</span><b>Tone hunter</b>
+          <span>Same letters, different tones. Find the correctly-marked spelling.</span>
+        </button>
+        <button class="mode" data-mode="match">
+          <span class="mode-ico">🧩</span><b>Match pairs</b>
+          <span>Race the clock to pair six Vietnamese words with their English meanings.</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- PLAY -->
+    <section id="view-play" class="view">
+      <div class="play-top">
+        <button class="ghost" id="quit">✕ End</button>
+        <div class="progress"><div id="progress-bar"></div></div>
+        <div class="score" id="score">0 / 0</div>
+      </div>
+      <div id="stage"></div>
+      <p class="hint" id="key-hint"></p>
+    </section>
+
+    <!-- RESULTS -->
+    <section id="view-results" class="view">
+      <div class="results">
+        <h1 id="res-title">Xong rồi!</h1>
+        <p class="muted" id="res-sub"></p>
+        <div class="res-grid">
+          <div><b id="res-acc">0%</b><span>accuracy</span></div>
+          <div><b id="res-n">0</b><span>cards</span></div>
+          <div><b id="res-time">0s</b><span>time</span></div>
+        </div>
+        <div id="res-missed"></div>
+        <div class="row gap center">
+          <button class="primary" id="res-again">Play again</button>
+          <button class="secondary" id="res-missed-btn">Practise missed words</button>
+          <button class="ghost" data-nav="home">Back home</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- BROWSE -->
+    <section id="view-browse" class="view">
+      <div class="panel-head">
+        <h1>Word list</h1>
+        <input type="search" id="search" placeholder="Search Vietnamese or English (tones optional)…" />
+      </div>
+      <div class="row gap wrap" id="browse-filters"></div>
+      <p class="muted small" id="browse-count"></p>
+      <div class="table-wrap"><table id="browse-table">
+        <thead><tr><th></th><th>Vietnamese</th><th>English</th><th>Topic</th><th>Strength</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+
+    <!-- STATS -->
+    <section id="view-stats" class="view">
+      <h1>Progress</h1>
+      <div class="stat-tiles" id="stat-tiles"></div>
+      <h2>By level</h2>
+      <div id="level-bars"></div>
+      <h2>Last 14 days</h2>
+      <div class="spark" id="history"></div>
+      <h2>Your data</h2>
+      <p class="muted small">Progress is saved in this browser (localStorage). Export a backup to move it to another browser.</p>
+      <div class="row gap wrap">
+        <button class="secondary" id="export">Export progress</button>
+        <label class="secondary file-btn">Import progress<input type="file" id="import" accept=".json" hidden /></label>
+        <button class="danger" id="reset">Reset all progress</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+
+  <script src="data/words.js"></script>
+  <script src="data/audio.js"></script>
+  <script src="js/tones.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

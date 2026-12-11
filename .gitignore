@@ -1,0 +1,12 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# Recorded audio (too big for GitHub; rebuild with: python update.py)
+audio/
+
+# Excel lock files and OS junk
+vocab/~$*
+.DS_Store
+Thumbs.db

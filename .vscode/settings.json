@@ -1,0 +1,15 @@
+{
+  "files.encoding": "utf8",
+  // Live Server reloads the page when the word list changes, but not on every audio file.
+  "liveServer.settings.ignoreFiles": [
+    ".vscode/**",
+    "audio/**",
+    "vocab/**",
+    "tools/**",
+    "**/*.py",
+    "data/audio.js",
+    "config.json"
+  ],
+  "python-envs.defaultEnvManager": "ms-python.python:conda",
+  "python-envs.defaultPackageManager": "ms-python.python:conda"
+}

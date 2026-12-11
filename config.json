@@ -1,0 +1,8 @@
+{
+  "spreadsheet": "vocab/Vietnamese_Vocabulary.xlsx",
+  "audio": true,
+  "voice": "Thục Đoan",
+  "ref_audio": "",
+  "vieneu_mode": "v3turbo",
+  "prune_audio": true
+}

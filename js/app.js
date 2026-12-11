@@ -1,0 +1,665 @@
+/* Học Từ — Vietnamese flashcards
+   Plain JavaScript, no build step. Data comes from data/words.js (window.WORDS). */
+(function () {
+  "use strict";
+  const { stripTones, stripAll, toneVariants, applyTone, shuffle } = window.Tones;
+  const WORDS = window.WORDS || [];
+  const BY_ID = new Map(WORDS.map((w) => [w.id, w]));
+  const LEVELS = [...new Set(WORDS.map((w) => w.level))];
+  const DAY = 86400000;
+  const INTERVALS = [0, 1, 3, 7, 14, 30, 60, 120]; // days per Leitner box
+  const MASTERED_BOX = 5;
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // ---------- storage ----------
+  const KEY = "hoc-tu-v1";
+  const store = load();
+  function load() {
+    let s = {};
+    try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* storage unavailable */ }
+    return {
+      progress: s.progress || {},          // id -> {box, due, seen, right, wrong, last}
+      history: s.history || {},            // yyyy-mm-dd -> reviews
+      settings: Object.assign({ level: LEVELS[0] || "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded" }, s.settings || {}),
+    };
+  }
+  // Older versions keyed progress by row number; move it to the stable word IDs.
+  (function migrateNumericIds() {
+    const keys = Object.keys(store.progress);
+    if (!keys.length || !keys.every((k) => /^\d{1,5}$/.test(k))) return;
+    const moved = {};
+    keys.forEach((k) => { const w = WORDS[+k]; if (w) moved[w.id] = store.progress[k]; });
+    store.progress = moved;
+    try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
+  })();
+  function save() {
+    try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
+  }
+  const today = () => new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd, local time
+  const P = (id) => store.progress[id];
+
+  // ---------- spaced repetition ----------
+  // q: 0 = again, 1 = hard, 2 = good, 3 = easy
+  function grade(id, q) {
+    const p = store.progress[id] || { box: 0, due: 0, seen: 0, right: 0, wrong: 0 };
+    const now = Date.now();
+    p.seen++;
+    if (q === 0) { p.box = 0; p.wrong++; p.due = now + 10 * 60000; }
+    else {
+      p.right++;
+      if (q === 1) p.box = Math.max(1, p.box);
+      if (q === 2) p.box = Math.min(INTERVALS.length - 1, p.box + 1);
+      if (q === 3) p.box = Math.min(INTERVALS.length - 1, p.box + 2);
+      const days = INTERVALS[p.box] * (q === 1 ? 0.5 : 1);
+      p.due = now + Math.max(days, 0.5) * DAY;
+    }
+    p.last = now;
+    store.progress[id] = p;
+    const d = today();
+    store.history[d] = (store.history[d] || 0) + 1;
+    save();
+  }
+  const isNew = (w) => !P(w.id);
+  const isDue = (w) => P(w.id) && P(w.id).due <= Date.now();
+  const strength = (w) => (P(w.id) ? P(w.id).box : -1);
+
+  function streak() {
+    let n = 0;
+    const d = new Date();
+    if (!store.history[d.toLocaleDateString("en-CA")]) d.setDate(d.getDate() - 1);
+    while (store.history[d.toLocaleDateString("en-CA")]) { n++; d.setDate(d.getDate() - 1); }
+    return n;
+  }
+
+  // ---------- selection ----------
+  const catKey = (w) => w.level + "|" + w.cat;
+  function catsForLevel(level) {
+    const seen = new Map();
+    WORDS.forEach((w) => {
+      if (level !== "All" && w.level !== level) return;
+      const k = catKey(w);
+      if (!seen.has(k)) seen.set(k, { key: k, level: w.level, cat: w.cat, n: 0 });
+      seen.get(k).n++;
+    });
+    return [...seen.values()];
+  }
+  function selectedWords() {
+    const s = store.settings;
+    const cats = s.cats ? new Set(s.cats) : null;
+    return WORDS.filter((w) => (s.level === "All" || w.level === s.level) && (!cats || cats.has(catKey(w))));
+  }
+  function buildPool(words, size, pool) {
+    const n = Number(size);
+    let out;
+    if (pool === "new") out = words.filter(isNew);
+    else if (pool === "review") out = shuffle(words.filter((w) => !isNew(w)));
+    else if (pool === "weak") out = words.filter((w) => !isNew(w)).sort((a, b) => (P(a.id).box - P(b.id).box) || (P(b.id).wrong - P(a.id).wrong));
+    else if (pool === "all") out = shuffle(words.slice());
+    else {
+      const due = words.filter(isDue).sort((a, b) => P(a.id).due - P(b.id).due);
+      out = due.concat(words.filter(isNew));
+    }
+    return shuffle(out.slice(0, n));
+  }
+
+  // ---------- answer checking ----------
+  const norm = (s) => s.normalize("NFC").toLowerCase().replace(/[“”"'’.!?…]/g, "").replace(/\s+/g, " ").trim();
+  function englishAlts(en) {
+    const base = en.replace(/\([^)]*\)/g, " ");
+    const alts = base.split(/[\/;,]| or /).map(norm).filter(Boolean);
+    const extra = [];
+    alts.forEach((a) => {
+      const m = a.match(/^(to|a|an|the)\s+(.+)$/);
+      if (m) extra.push(m[2]);
+    });
+    return [...new Set([norm(base), ...alts, ...extra])];
+  }
+  function vietAlts(vi) {
+    const base = vi.replace(/\([^)]*\)/g, " ");
+    return [...new Set([norm(base), ...base.split(/[\/;,]/).map(norm).filter(Boolean)])];
+  }
+  function lev(a, b) {
+    const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i]);
+    for (let j = 1; j <= n; j++) d[0][j] = j;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    return d[m][n];
+  }
+  // returns {ok, note}
+  function check(input, w, answerLang) {
+    const x = norm(input);
+    if (!x) return { ok: false, note: "" };
+    if (answerLang === "en") {
+      const alts = englishAlts(w.en);
+      if (alts.includes(x) || alts.includes(x.replace(/^(to|a|an|the)\s+/, ""))) return { ok: true, note: "" };
+      if (x.length > 4 && alts.some((a) => lev(a, x) <= 1)) return { ok: true, note: "Close enough — watch the spelling." };
+      return { ok: false, note: "" };
+    }
+    const alts = vietAlts(w.vi);
+    if (alts.includes(x)) return { ok: true, note: "" };
+    if (alts.some((a) => stripTones(a) === stripTones(x))) return { ok: false, tone: true, note: "Right letters — check your tones." };
+    if (alts.some((a) => stripAll(a) === stripAll(x))) return { ok: false, tone: true, note: "Right letters — check your accents and tones." };
+    return { ok: false, note: "" };
+  }
+
+  // ---------- audio ----------
+  let viVoice = null, warnedVoice = false;
+  function pickVoice() {
+    if (!("speechSynthesis" in window)) return;
+    const vs = speechSynthesis.getVoices();
+    viVoice = vs.find((v) => /^vi/i.test(v.lang)) || null;
+  }
+  if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+  // Recorded audio (from scripts/generate_audio.py) comes first; the browser voice is the fallback.
+  const RECORDED = (window.AUDIO && window.AUDIO.files) || {};
+  const HAS_RECORDED = Object.keys(RECORDED).length > 0;
+  const player = new Audio();
+  function speak(text) {
+    const file = RECORDED[text];
+    if (file && store.settings.voice !== "browser") {
+      if ("speechSynthesis" in window) speechSynthesis.cancel();
+      player.pause();
+      player.src = "audio/" + encodeURIComponent(file);
+      player.currentTime = 0;
+      player.play().catch(() => speakBrowser(text));
+      return;
+    }
+    speakBrowser(text);
+  }
+  function speakBrowser(text) {
+    player.pause();
+    if (!("speechSynthesis" in window)) return toast("Speech isn't supported in this browser.");
+    if (!viVoice && !warnedVoice) { warnedVoice = true; toast("No Vietnamese voice found — install one in your OS settings for proper pronunciation."); }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text.replace(/\([^)]*\)/g, ""));
+    u.lang = "vi-VN"; if (viVoice) u.voice = viVoice; u.rate = 0.85;
+    speechSynthesis.speak(u);
+  }
+  const speakBtn = (text) => `<button class="speak" data-say="${esc(text)}" title="Listen (S)" aria-label="Listen">🔊</button>`;
+
+  // ---------- navigation ----------
+  function show(view) {
+    $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
+    $$(".topnav button").forEach((b) => b.classList.toggle("active", b.dataset.nav === view));
+    if (view === "home") renderHome();
+    if (view === "browse") renderBrowse();
+    if (view === "stats") renderStats();
+    window.scrollTo(0, 0);
+    current.view = view;
+  }
+  document.addEventListener("click", (e) => {
+    const nav = e.target.closest("[data-nav]");
+    if (nav) { if (session) endSession(false); show(nav.dataset.nav); }
+    const say = e.target.closest("[data-say]");
+    if (say) { e.stopPropagation(); speak(say.dataset.say); }
+  });
+  const current = { view: "home" };
+
+  // ---------- home ----------
+  function renderHome() {
+    const s = store.settings;
+    $("#streak span").textContent = streak();
+    const levels = ["All", ...LEVELS];
+    $("#levels").innerHTML = levels.map((l) => {
+      const ws = l === "All" ? WORDS : WORDS.filter((w) => w.level === l);
+      const learned = ws.filter((w) => !isNew(w)).length;
+      const pct = Math.round((learned / ws.length) * 100) || 0;
+      return `<button class="level ${s.level === l ? "active" : ""}" data-level="${esc(l)}">
+        <b>${esc(l === "All" ? "All levels" : l)}</b><span>${ws.length} words · ${pct}% seen</span>
+        <i style="--p:${pct}%"></i></button>`;
+    }).join("");
+    const cats = catsForLevel(s.level);
+    const valid = new Set(cats.map((c) => c.key));
+    if (s.cats) s.cats = s.cats.filter((k) => valid.has(k));
+    const sel = s.cats ? new Set(s.cats) : null;
+    $("#categories").innerHTML = cats.map((c) => {
+      const ws = WORDS.filter((w) => catKey(w) === c.key);
+      const due = ws.filter(isDue).length;
+      const on = !sel || sel.has(c.key);
+      return `<button class="chip ${on ? "on" : ""}" data-cat="${esc(c.key)}">${esc(c.cat)}${s.level === "All" ? ` <em>${esc(c.level)}</em>` : ""}
+        <span class="n">${c.n}</span>${due ? `<span class="due">${due}</span>` : ""}</button>`;
+    }).join("");
+    const words = selectedWords();
+    $("#cat-summary").textContent = sel ? `${sel.size} of ${cats.length} selected · ${words.length} words` : `all ${cats.length} · ${words.length} words`;
+    const meta = window.WORDS_META;
+    $("#hero-sub").textContent = `Pick a level and some topics, then choose a mode.` + (meta ? ` · ${WORDS.length} words, updated ${meta.built}` : "");
+    $("#due-count").textContent = WORDS.filter(isDue).length;
+    $("#new-count").textContent = words.filter(isNew).length;
+    $("#today-count").textContent = store.history[today()] || 0;
+    $("#opt-direction").value = s.direction;
+    $("#opt-size").value = s.size;
+    $("#opt-pool").value = s.pool;
+    $("#opt-audio").checked = s.audio;
+    $("#opt-voice").value = HAS_RECORDED ? s.voice : "browser";
+    $("#opt-voice").disabled = !HAS_RECORDED;
+    $("#opt-voice option[value=recorded]").textContent = HAS_RECORDED
+      ? `Recorded: ${window.AUDIO.voice || "VieNeu"} (${Object.keys(RECORDED).length} words)`
+      : "Recorded (none yet, see README)";
+  }
+  $("#levels").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-level]"); if (!b) return;
+    store.settings.level = b.dataset.level; store.settings.cats = null; save(); renderHome();
+  });
+  $("#categories").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-cat]"); if (!b) return;
+    const s = store.settings;
+    const all = catsForLevel(s.level).map((c) => c.key);
+    let set = new Set(s.cats || all);
+    // first click from "all selected" focuses that one topic
+    if (!s.cats) set = new Set([b.dataset.cat]);
+    else if (set.has(b.dataset.cat)) set.delete(b.dataset.cat); else set.add(b.dataset.cat);
+    s.cats = set.size === all.length || set.size === 0 ? null : [...set];
+    save(); renderHome();
+  });
+  $("#cat-all").onclick = () => { store.settings.cats = null; save(); renderHome(); };
+  $("#cat-none").onclick = () => { store.settings.cats = []; save(); renderHome(); };
+  [["#opt-direction", "direction"], ["#opt-size", "size"], ["#opt-pool", "pool"]].forEach(([sel, k]) =>
+    $(sel).addEventListener("change", (e) => { store.settings[k] = e.target.value; save(); }));
+  $("#opt-audio").addEventListener("change", (e) => { store.settings.audio = e.target.checked; save(); });
+  $("#opt-voice").addEventListener("change", (e) => { store.settings.voice = e.target.value; save(); speak(Object.keys(RECORDED)[0] || "xin chào"); });
+  $$(".mode").forEach((b) => b.addEventListener("click", () => startSession(b.dataset.mode)));
+
+  // ---------- session ----------
+  let session = null;
+  function startSession(mode, forcedCards) {
+    const s = store.settings;
+    const words = selectedWords();
+    if (store.settings.cats && store.settings.cats.length === 0) return toast("Pick at least one topic.");
+    let cards = forcedCards || buildPool(words, s.size, s.pool);
+    if (!cards.length) {
+      if (s.pool === "smart" || s.pool === "review" || s.pool === "weak") {
+        cards = shuffle(words.slice()).slice(0, Number(s.size));
+        toast("Nothing due here — practising a random mix instead.");
+      } else return toast("No words match those settings.");
+    }
+    if (mode === "tone") {
+      cards = cards.filter((w) => toneVariants(w.vi, 3).length >= 3);
+      if (cards.length < 1) return toast("These words don't have enough tone variations — try other topics.");
+    }
+    session = { mode, cards, queue: cards.slice(), i: 0, right: 0, done: 0, missed: new Map(), start: Date.now(), total: cards.length, locked: false };
+    show("play");
+    if (mode === "match") return matchRound();
+    next();
+  }
+  function endSession(showResults = true) {
+    if (!session) return;
+    if (session.timer) clearInterval(session.timer);
+    const s = session; session = null;
+    if (!showResults) return;
+    const secs = Math.round((Date.now() - s.start) / 1000);
+    const acc = s.done ? Math.round((s.right / s.done) * 100) : 0;
+    $("#res-acc").textContent = acc + "%";
+    $("#res-n").textContent = s.total;
+    $("#res-time").textContent = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : secs + "s";
+    $("#res-title").textContent = acc >= 90 ? "Xuất sắc! 🎉" : acc >= 70 ? "Giỏi lắm! 👏" : acc >= 40 ? "Cố lên! 💪" : "Từ từ thôi 🌱";
+    $("#res-sub").textContent = `${modeName(s.mode)} · ${s.right} of ${s.done} answers right`;
+    const missed = [...s.missed.values()];
+    $("#res-missed").innerHTML = missed.length ? `<h3>Words to revisit</h3><ul class="missed">${missed.map((w) =>
+      `<li>${speakBtn(w.vi)}<b>${esc(w.vi)}</b><span>${esc(w.en)}</span></li>`).join("")}</ul>` : `<p class="muted">No mistakes. Nice.</p>`;
+    $("#res-missed-btn").style.display = missed.length ? "" : "none";
+    $("#res-again").onclick = () => startSession(s.mode);
+    $("#res-missed-btn").onclick = () => startSession(s.mode === "match" && missed.length < 3 ? "flash" : s.mode, shuffle(missed));
+    show("results");
+    $("#streak span").textContent = streak();
+  }
+  $("#quit").onclick = () => endSession(true);
+  const modeName = (m) => ({ flash: "Flashcards", choice: "Multiple choice", type: "Type it", tone: "Tone hunter", match: "Match pairs" }[m]);
+
+  function updateTop() {
+    const s = session;
+    $("#progress-bar").style.width = Math.min(100, (s.i / s.total) * 100) + "%";
+    $("#score").textContent = `${s.right} / ${s.done}`;
+  }
+  function dirFor() {
+    const d = store.settings.direction;
+    return d === "mix" ? (Math.random() < 0.5 ? "vi-en" : "en-vi") : d;
+  }
+  function record(w, ok, q) {
+    session.done++;
+    if (ok) session.right++; else session.missed.set(w.id, w);
+    grade(w.id, q != null ? q : ok ? 2 : 0);
+  }
+  function next() {
+    const s = session;
+    if (!s) return;
+    if (!s.queue.length) return endSession(true);
+    s.w = s.queue.shift(); s.dir = dirFor(); s.locked = false; s.answered = false;
+    updateTop();
+    ({ flash: renderFlash, choice: renderChoice, type: renderType, tone: renderTone }[s.mode])();
+    if (store.settings.audio && (s.dir === "vi-en" || s.mode === "tone") && s.mode !== "tone") speak(s.w.vi);
+  }
+  const tag = (w) => `<div class="card-tag">${esc(w.level)} · ${esc(w.cat)}</div>`;
+
+  // Flashcards
+  function renderFlash() {
+    const { w, dir } = session;
+    const front = dir === "vi-en" ? `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}` : `<div class="big">${esc(w.en)}</div>`;
+    const back = dir === "vi-en" ? `<div class="big">${esc(w.en)}</div>` : `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}`;
+    $("#stage").innerHTML = `
+      <div class="flip" id="flip" tabindex="0">
+        <div class="face front">${tag(w)}${front}<p class="tap">tap or press space to flip</p></div>
+        <div class="face back">${tag(w)}<div class="small-q">${esc(dir === "vi-en" ? w.vi : w.en)}</div>${back}</div>
+      </div>
+      <div class="rate hidden" id="rate">
+        <button data-q="0" class="r0"><b>Again</b><span>1</span></button>
+        <button data-q="1" class="r1"><b>Hard</b><span>2</span></button>
+        <button data-q="2" class="r2"><b>Good</b><span>3</span></button>
+        <button data-q="3" class="r3"><b>Easy</b><span>4</span></button>
+      </div>`;
+    $("#flip").onclick = flipCard;
+    $("#rate").onclick = (e) => { const b = e.target.closest("[data-q]"); if (b) rateFlash(+b.dataset.q); };
+    $("#key-hint").textContent = "Space: flip · 1–4: rate · S: listen";
+  }
+  function flipCard() {
+    const f = $("#flip"); if (!f) return;
+    f.classList.toggle("flipped");
+    if (f.classList.contains("flipped")) {
+      $("#rate").classList.remove("hidden");
+      if (store.settings.audio && session.dir === "en-vi") speak(session.w.vi);
+    }
+  }
+  function rateFlash(q) {
+    if (!$("#flip").classList.contains("flipped") || session.locked) return;
+    session.locked = true;
+    record(session.w, q > 0, q);
+    if (q === 0) session.queue.splice(Math.min(3, session.queue.length), 0, session.w); // see it again soon
+    else session.i++;
+    next();
+  }
+
+  // Multiple choice
+  function distractors(w, n, field) {
+    const same = WORDS.filter((x) => x.cat === w.cat && x.id !== w.id && x[field] !== w[field]);
+    const lvl = WORDS.filter((x) => x.level === w.level && x.cat !== w.cat && x[field] !== w[field]);
+    const picks = [], seen = new Set([norm(w[field])]);
+    for (const x of shuffle(same).concat(shuffle(lvl))) {
+      if (picks.length >= n) break;
+      if (seen.has(norm(x[field]))) continue;
+      seen.add(norm(x[field])); picks.push(x);
+    }
+    return picks;
+  }
+  function renderChoice() {
+    const { w, dir } = session;
+    const field = dir === "vi-en" ? "en" : "vi";
+    const opts = shuffle([w, ...distractors(w, 3, field)]);
+    session.opts = opts;
+    $("#stage").innerHTML = `
+      <div class="qcard">${tag(w)}
+        ${dir === "vi-en" ? `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}` : `<div class="big">${esc(w.en)}</div>`}
+        <p class="muted">${dir === "vi-en" ? "What does this mean?" : "How do you say this in Vietnamese?"}</p>
+      </div>
+      <div class="options">${opts.map((o, i) => `<button class="opt ${field === "vi" ? "vi" : ""}" data-i="${i}"><kbd>${i + 1}</kbd>${esc(o[field])}</button>`).join("")}</div>
+      <div class="feedback" id="fb"></div>`;
+    $(".options").onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) answerChoice(+b.dataset.i); };
+    $("#key-hint").textContent = "1–4: choose · Enter: next · S: listen";
+  }
+  function answerChoice(i) {
+    const s = session;
+    if (s.answered) return;
+    s.answered = true;
+    const ok = s.opts[i].id === s.w.id || s.opts[i][s.dir === "vi-en" ? "en" : "vi"] === s.w[s.dir === "vi-en" ? "en" : "vi"];
+    $$(".opt").forEach((b, j) => {
+      if (s.opts[j].id === s.w.id) b.classList.add("right");
+      else if (j === i) b.classList.add("wrong");
+      b.disabled = true;
+    });
+    record(s.w, ok); s.i++; updateTop();
+    feedback(ok, ok ? "" : "", s.mode === "tone");
+  }
+  function feedback(ok, note, isTone) {
+    const s = session, w = s.w;
+    $("#fb").innerHTML = `<div class="fb ${ok ? "ok" : "bad"}">
+      <b>${ok ? "Đúng rồi! ✓" : "Chưa đúng ✗"}</b>${note ? `<span>${esc(note)}</span>` : ""}
+      <div class="ans"><span class="vi">${esc(w.vi)}</span> ${speakBtn(w.vi)} = ${esc(w.en)}</div>
+      <button class="primary" id="next">Next →</button></div>`;
+    $("#next").onclick = next;
+    if (!ok || store.settings.audio || isTone) speak(w.vi);
+    $("#next").focus();
+  }
+
+  // Typing
+  function renderType() {
+    const { w, dir } = session;
+    const ansLang = dir === "vi-en" ? "en" : "vi";
+    $("#stage").innerHTML = `
+      <div class="qcard">${tag(w)}
+        ${dir === "vi-en" ? `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}` : `<div class="big">${esc(w.en)}</div>`}
+        <p class="muted">Type the ${ansLang === "en" ? "English" : "Vietnamese"}${ansLang === "en" ? " (any one meaning is fine)" : ""}</p>
+      </div>
+      <form class="typebox" id="typeform" autocomplete="off">
+        <input id="answer" class="${ansLang === "vi" ? "vi" : ""}" placeholder="${ansLang === "vi" ? "Gõ tiếng Việt…" : "Type in English…"}" autocapitalize="off" spellcheck="false" />
+        <button class="primary">Check</button>
+      </form>
+      ${ansLang === "vi" ? accentBar() : ""}
+      <button class="link center-block" id="giveup">I don't know — show me</button>
+      <div class="feedback" id="fb"></div>`;
+    const inp = $("#answer");
+    inp.focus();
+    $("#typeform").onsubmit = (e) => {
+      e.preventDefault();
+      if (session.answered) return next();
+      const r = check(inp.value, w, ansLang);
+      if (!r.ok && !inp.value.trim()) return;
+      submitType(r);
+    };
+    $("#giveup").onclick = () => { if (!session.answered) submitType({ ok: false, note: "" }); };
+    if (ansLang === "vi") bindAccentBar(inp);
+    $("#key-hint").textContent = ansLang === "vi" ? "Enter: check / next · Tone buttons change the last word you typed" : "Enter: check / next";
+  }
+  function submitType(r) {
+    const s = session;
+    s.answered = true;
+    $("#answer").readOnly = true;
+    $("#answer").classList.add(r.ok ? "right" : "wrong");
+    record(s.w, r.ok, r.ok ? (r.note ? 1 : 2) : 0); s.i++; updateTop();
+    feedback(r.ok, r.note);
+    $("#giveup").remove();
+  }
+  function accentBar() {
+    const tones = [["ngang", "a", 0], ["huyền", "à", 1], ["sắc", "á", 2], ["hỏi", "ả", 3], ["ngã", "ã", 4], ["nặng", "ạ", 5]];
+    const letters = ["ă", "â", "đ", "ê", "ô", "ơ", "ư"];
+    return `<div class="accent-bar">
+      <div>${letters.map((l) => `<button type="button" data-ins="${l}">${l}</button>`).join("")}</div>
+      <div>${tones.map(([n, ex, t]) => `<button type="button" data-tone="${t}" title="${n}">${ex}<small>${n}</small></button>`).join("")}</div>
+    </div>`;
+  }
+  function bindAccentBar(inp) {
+    $(".accent-bar").addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in input
+    $(".accent-bar").addEventListener("click", (e) => {
+      const ins = e.target.closest("[data-ins]"), tn = e.target.closest("[data-tone]");
+      if (inp.readOnly) return;
+      const pos = inp.selectionStart ?? inp.value.length;
+      if (ins) {
+        inp.value = inp.value.slice(0, pos) + ins.dataset.ins + inp.value.slice(pos);
+        inp.setSelectionRange(pos + 1, pos + 1);
+      } else if (tn) {
+        const before = inp.value.slice(0, pos), after = inp.value.slice(pos);
+        const m = before.match(/([^\s]+)$/);
+        if (!m) return;
+        const changed = applyTone(m[1], +tn.dataset.tone);
+        const nb = before.slice(0, before.length - m[1].length) + changed;
+        inp.value = nb + after; inp.setSelectionRange(nb.length, nb.length);
+      }
+      inp.focus();
+    });
+  }
+
+  // Tone hunter
+  function renderTone() {
+    const { w } = session;
+    const opts = shuffle([w.vi, ...toneVariants(w.vi, 3)]);
+    session.opts = opts.map((v) => (v === w.vi ? w : { id: null, vi: v }));
+    $("#stage").innerHTML = `
+      <div class="qcard">${tag(w)}
+        <div class="big">${esc(w.en)}</div>
+        <p class="muted">Which spelling has the right tones?</p>
+      </div>
+      <div class="options">${opts.map((o, i) => `<button class="opt vi" data-i="${i}"><kbd>${i + 1}</kbd>${esc(o)}</button>`).join("")}</div>
+      <div class="feedback" id="fb"></div>`;
+    $(".options").onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) answerTone(+b.dataset.i); };
+    $("#key-hint").textContent = "1–4: choose · Enter: next";
+  }
+  function answerTone(i) {
+    const s = session;
+    if (s.answered) return;
+    s.answered = true;
+    const ok = s.opts[i].id === s.w.id;
+    $$(".opt").forEach((b, j) => {
+      if (s.opts[j].id === s.w.id) b.classList.add("right"); else if (j === i) b.classList.add("wrong");
+      b.disabled = true;
+    });
+    record(s.w, ok); s.i++; updateTop();
+    feedback(ok, "", true);
+  }
+
+  // Match pairs
+  function matchRound() {
+    const s = session;
+    if (!s) return;
+    if (!s.queue.length) return endSession(true);
+    const round = s.queue.splice(0, 6);
+    if (round.length < 2) { s.queue = []; return endSession(true); }
+    s.round = round; s.matched = 0; s.pick = null; s.errors = new Set();
+    s.roundStart = Date.now();
+    const left = shuffle(round.slice()), right = shuffle(round.slice());
+    $("#stage").innerHTML = `
+      <div class="match-head"><span class="muted">Match each pair</span><span class="timer" id="timer">0.0s</span></div>
+      <div class="match">
+        <div class="col">${left.map((w) => `<button class="tile vi" data-id="${w.id}" data-side="vi">${esc(w.vi)}</button>`).join("")}</div>
+        <div class="col">${right.map((w) => `<button class="tile" data-id="${w.id}" data-side="en">${esc(w.en)}</button>`).join("")}</div>
+      </div>`;
+    updateTop();
+    if (s.timer) clearInterval(s.timer);
+    s.timer = setInterval(() => { const t = $("#timer"); if (t) t.textContent = ((Date.now() - s.roundStart) / 1000).toFixed(1) + "s"; }, 100);
+    $(".match").onclick = (e) => { const b = e.target.closest(".tile"); if (b && !b.disabled) pickTile(b); };
+    $("#key-hint").textContent = "Click a Vietnamese word, then its English meaning";
+  }
+  function pickTile(b) {
+    const s = session;
+    if (b.dataset.side === "vi") speak(BY_ID.get(b.dataset.id).vi);
+    if (!s.pick) { s.pick = b; b.classList.add("sel"); return; }
+    if (s.pick === b) { b.classList.remove("sel"); s.pick = null; return; }
+    if (s.pick.dataset.side === b.dataset.side) { s.pick.classList.remove("sel"); s.pick = b; b.classList.add("sel"); return; }
+    const a = s.pick; s.pick = null; a.classList.remove("sel");
+    const w = BY_ID.get(a.dataset.id);
+    if (a.dataset.id === b.dataset.id) {
+      [a, b].forEach((x) => { x.classList.add("done"); x.disabled = true; });
+      s.matched++; s.i++;
+      const ok = !s.errors.has(w.id);
+      record(w, ok, ok ? 2 : 0); updateTop();
+      if (s.matched === s.round.length) setTimeout(matchRound, 600);
+    } else {
+      [a, b].forEach((x) => { x.classList.add("shake"); setTimeout(() => x.classList.remove("shake"), 400); });
+      s.errors.add(a.dataset.id); s.errors.add(b.dataset.id);
+    }
+  }
+
+  // ---------- keyboard ----------
+  document.addEventListener("keydown", (e) => {
+    if (current.view !== "play" || !session) return;
+    const typing = e.target.tagName === "INPUT" && !e.target.readOnly;
+    if (e.key === "Escape") return endSession(true);
+    if (typing) return;
+    const m = session.mode;
+    if ((e.key === "s" || e.key === "S") && session.w) return speak(session.w.vi);
+    if (m === "flash") {
+      if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!$("#flip").classList.contains("flipped")) flipCard(); else rateFlash(2); }
+      if (["1", "2", "3", "4"].includes(e.key)) rateFlash(+e.key - 1);
+    } else if (m === "choice" || m === "tone") {
+      if (["1", "2", "3", "4"].includes(e.key) && !session.answered) (m === "choice" ? answerChoice : answerTone)(+e.key - 1);
+      else if (e.key === "Enter" && session.answered) { e.preventDefault(); next(); }
+    } else if (m === "type" && e.key === "Enter" && session.answered) { e.preventDefault(); next(); }
+  });
+
+  // ---------- browse ----------
+  let browseLevel = "All";
+  function renderBrowse() {
+    $("#browse-filters").innerHTML = ["All", ...LEVELS].map((l) => `<button class="chip ${l === browseLevel ? "on" : ""}" data-bl="${esc(l)}">${esc(l)}</button>`).join("")
+      + `<button class="chip" data-bl="__due">Due now</button><button class="chip" data-bl="__weak">Struggling</button>`;
+    drawTable();
+  }
+  function drawTable() {
+    const q = stripAll($("#search").value.trim().toLowerCase());
+    let rows = WORDS.filter((w) => browseLevel === "All" || w.level === browseLevel
+      || (browseLevel === "__due" && isDue(w)) || (browseLevel === "__weak" && P(w.id) && P(w.id).wrong > P(w.id).right / 2));
+    if (q) rows = rows.filter((w) => stripAll(w.vi.toLowerCase()).includes(q) || w.en.toLowerCase().includes(q) || w.cat.toLowerCase().includes(q));
+    $("#browse-count").textContent = `${rows.length} word${rows.length === 1 ? "" : "s"}`;
+    const shown = rows.slice(0, 600);
+    $("#browse-table tbody").innerHTML = shown.map((w) => {
+      const b = strength(w);
+      const dots = Array.from({ length: 5 }, (_, i) => `<i class="${i < b ? "on" : ""}"></i>`).join("");
+      return `<tr><td>${speakBtn(w.vi)}</td><td class="vi">${esc(w.vi)}</td><td>${esc(w.en)}</td><td class="muted small">${esc(w.level)} · ${esc(w.cat)}</td>
+        <td><span class="dots" title="${b < 0 ? "new" : "box " + b}">${dots}</span></td></tr>`;
+    }).join("") + (rows.length > shown.length ? `<tr><td colspan="5" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
+  }
+  $("#browse-filters").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-bl]"); if (!b) return;
+    browseLevel = b.dataset.bl;
+    $$("#browse-filters .chip").forEach((c) => c.classList.toggle("on", c === b));
+    drawTable();
+  });
+  $("#search").addEventListener("input", drawTable);
+
+  // ---------- stats ----------
+  function renderStats() {
+    const seen = WORDS.filter((w) => !isNew(w));
+    const mastered = seen.filter((w) => P(w.id).box >= MASTERED_BOX);
+    const right = seen.reduce((a, w) => a + P(w.id).right, 0), tot = seen.reduce((a, w) => a + P(w.id).seen, 0);
+    const tiles = [
+      [WORDS.length, "words in deck"], [seen.length, "words seen"], [mastered.length, "mastered"],
+      [tot ? Math.round((right / tot) * 100) + "%" : "–", "overall accuracy"], [streak() + " 🔥", "day streak"], [WORDS.filter(isDue).length, "due now"],
+    ];
+    $("#stat-tiles").innerHTML = tiles.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
+    $("#level-bars").innerHTML = LEVELS.map((l) => {
+      const ws = WORDS.filter((w) => w.level === l);
+      const m = ws.filter((w) => !isNew(w) && P(w.id).box >= MASTERED_BOX).length;
+      const lr = ws.filter((w) => !isNew(w) && P(w.id).box < MASTERED_BOX).length;
+      const pc = (x) => (x / ws.length) * 100;
+      return `<div class="lbar"><div class="lbar-label"><b>${esc(l)}</b><span class="muted small">${m} mastered · ${lr} learning · ${ws.length - m - lr} new</span></div>
+        <div class="stack"><i class="m" style="width:${pc(m)}%"></i><i class="l" style="width:${pc(lr)}%"></i></div></div>`;
+    }).join("") + `<div class="legend"><span><i class="m"></i>mastered</span><span><i class="l"></i>learning</span><span><i></i>new</span></div>`;
+    const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (13 - i)); return d; });
+    const vals = days.map((d) => store.history[d.toLocaleDateString("en-CA")] || 0);
+    const max = Math.max(10, ...vals);
+    $("#history").innerHTML = days.map((d, i) => `<div class="col" title="${d.toDateString()}: ${vals[i]} reviews">
+      <span class="v">${vals[i] || ""}</span><i style="height:${(vals[i] / max) * 100}%"></i>
+      <span class="d">${d.toLocaleDateString("en-AU", { weekday: "narrow" })}</span></div>`).join("");
+  }
+  $("#export").onclick = () => {
+    const blob = new Blob([JSON.stringify(store, null, 1)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `hoc-tu-progress-${today()}.json`; a.click();
+  };
+  $("#import").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      if (!data.progress) throw new Error();
+      Object.assign(store, { progress: data.progress, history: data.history || {}, settings: Object.assign(store.settings, data.settings || {}) });
+      save(); renderStats(); toast("Progress imported.");
+    } catch (err) { toast("That file doesn't look like a progress backup."); }
+  };
+  $("#reset").onclick = () => {
+    if (!confirm("Reset all progress? This can't be undone (export a backup first if unsure).")) return;
+    store.progress = {}; store.history = {}; save(); renderStats(); toast("Progress reset.");
+  };
+
+  // ---------- toast ----------
+  let toastT;
+  function toast(msg) {
+    const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 3200);
+  }
+
+  // ---------- go ----------
+  if (!WORDS.length) {
+    $("#app").innerHTML = `<div class="panel"><h2>No words loaded</h2><p>Run <code>python scripts/build_words.py your_file.xlsx</code> to create <code>data/words.js</code>.</p></div>`;
+  } else {
+    if (!LEVELS.includes(store.settings.level) && store.settings.level !== "All") store.settings.level = LEVELS[0];
+    show("home");
+  }
+  window.__hocTu = { check, grade, store }; // handy for debugging in the console
+})();
