@@ -10,3 +10,6 @@ audio/
 vocab/~$*
 .DS_Store
 Thumbs.db
+
+# Personal Obsidian dev notes (not part of the app)
+dev-notes/
