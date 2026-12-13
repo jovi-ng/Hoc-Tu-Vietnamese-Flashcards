@@ -22,9 +22,21 @@
     return {
       progress: s.progress || {},          // id -> {box, due, seen, right, wrong, last}
       history: s.history || {},            // yyyy-mm-dd -> reviews
-      notes: s.notes || {},                // id -> the user's own note text
+      notes: normaliseNotes(s.notes, Date.now()), // id -> { text, updated }; text "" marks a deleted note (for merging)
+      meta: Object.assign({ lastBackup: 0, since: 0, snoozeUntil: 0 }, s.meta || {}), // backup reminders
       settings: Object.assign({ level: LEVELS[0] || "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded", hiddenCols: [] }, s.settings || {}),
     };
+  }
+  // Notes used to be plain strings; now each is { text, updated } so backups can be merged by "newest wins".
+  function normaliseNotes(raw, fallbackTime) {
+    const out = {};
+    if (!raw || typeof raw !== "object") return out;
+    Object.keys(raw).forEach((id) => {
+      const v = raw[id];
+      if (typeof v === "string") { if (v.trim()) out[id] = { text: v.normalize("NFC"), updated: fallbackTime || 0 }; }
+      else if (v && typeof v.text === "string") out[id] = { text: v.text.normalize("NFC"), updated: +v.updated || 0 };
+    });
+    return out;
   }
   // Older versions keyed progress by row number; move it to the stable word IDs.
   (function migrateNumericIds() {
@@ -35,9 +47,20 @@
     store.progress = moved;
     try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
   })();
+  // Returns false when the browser refuses to save (usually storage full); a warning banner then stays up.
+  let saveFailed = false;
   function save() {
-    try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
+    try {
+      localStorage.setItem(KEY, JSON.stringify(store));
+      if (saveFailed) { saveFailed = false; renderBackupBanner(); }
+      return true;
+    } catch (e) {
+      saveFailed = true; renderBackupBanner();
+      return false;
+    }
   }
+  // Something changed that isn't in a backup yet: start the reminder clock.
+  function touch() { if (!store.meta.since) store.meta.since = Date.now(); }
   const today = () => new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd, local time
   const P = (id) => store.progress[id];
 
@@ -58,6 +81,7 @@
     }
     p.last = now;
     store.progress[id] = p;
+    touch();
     const d = today();
     store.history[d] = (store.history[d] || 0) + 1;
     save();
@@ -189,6 +213,7 @@
     if (view === "stats") renderStats();
     window.scrollTo(0, 0);
     current.view = view;
+    renderBackupBanner();
   }
   document.addEventListener("click", (e) => {
     const nav = e.target.closest("[data-nav]");
@@ -717,25 +742,60 @@
   $("#search").addEventListener("input", drawTable);
 
   // ---------- notes ----------
-  // The user's own notes per word, stored in store.notes keyed by word ID.
+  // The user's own notes per word: store.notes[id] = { text, updated }. Text uses Obsidian-style Markdown.
+  const noteText = (id) => (store.notes[id] && store.notes[id].text) || "";
+  const noteCount = () => Object.keys(store.notes).filter((id) => store.notes[id].text).length;
+
+  // Tiny Markdown renderer: headings (# … ######), **bold** / __bold__, *italic* / _italic_, ==highlight==.
+  // Everything is escaped first, so only these tags can ever reach the page.
+  function mdInline(s) {
+    return esc(s)
+      .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "<strong>$1</strong>")
+      .replace(/(^|[^\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu, "$1<strong>$2</strong>")
+      .replace(/==(?=\S)(.+?)(?<=\S)==/g, "<mark>$1</mark>")
+      .replace(/\*(?=\S)(.+?)(?<=\S)\*/g, "<em>$1</em>")
+      .replace(/(^|[^\p{L}\p{N}_])_(?=\S)(.+?)(?<=\S)_(?![\p{L}\p{N}_])/gu, "$1<em>$2</em>");
+  }
+  function renderMarkdown(src) {
+    const out = []; let para = [];
+    const flush = () => { if (para.length) { out.push(`<p>${para.join("<br>")}</p>`); para = []; } };
+    src.split(/\r?\n/).forEach((line) => {
+      const h = line.match(/^(#{1,6})\s+(.*)$/);           // "#tag" without a space stays plain text, as in Obsidian
+      if (h) { flush(); const n = h[1].length; out.push(`<h${n}>${mdInline(h[2])}</h${n}>`); return; }
+      if (!line.trim()) { flush(); return; }
+      para.push(mdInline(line));
+    });
+    flush();
+    return out.join("");
+  }
+
   const PENCIL = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`;
   function noteCell(w) {
-    const n = store.notes[w.id];
+    const n = noteText(w.id);
     const mark = n ? `<span class="note-mark has" title="${esc(n.length > 120 ? n.slice(0, 120) + "…" : n)}">Note</span>`
       : `<span class="note-mark" title="No note yet">—</span>`;
     return `<td class="note-cell">${mark}<button class="note-edit" data-note="${esc(w.id)}" title="${n ? "Edit note" : "Add a note"}" aria-label="${n ? "Edit" : "Add"} note for ${esc(w.vi)}">${PENCIL}</button></td>`;
   }
-  let noteWord = null, noteOpener = null;
-  const noteDirty = () => noteWord && $("#note-text").value !== (store.notes[noteWord.id] || "");
+  let noteWord = null, noteOpener = null, notePreview = false;
+  const noteDirty = () => noteWord && $("#note-text").value !== noteText(noteWord.id);
+  function setNoteMode(preview) {
+    notePreview = preview;
+    $("#note-preview").innerHTML = preview ? (renderMarkdown($("#note-text").value) || `<p class="muted">Nothing to preview yet.</p>`) : "";
+    $("#note-text").classList.toggle("hidden-el", preview);
+    $("#note-preview").classList.toggle("hidden-el", !preview);
+    $$("[data-nmode]").forEach((b) => { const on = (b.dataset.nmode === "preview") === preview; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+    (preview ? $("#note-preview") : $("#note-text")).focus();
+  }
   function openNote(w, opener) {
     noteWord = w; noteOpener = opener;
     $("#note-title").textContent = w.vi;
     $("#note-en").textContent = w.en;
-    $("#note-text").value = store.notes[w.id] || "";
-    $("#note-status").textContent = store.notes[w.id] ? "" : "No note yet";
+    $("#note-text").value = noteText(w.id);
+    $("#note-status").textContent = noteText(w.id) ? "" : "No note yet";
     $("#note-confirm").classList.add("hidden");
     $("#note-overlay").classList.remove("hidden");
     document.body.classList.add("modal-open");
+    setNoteMode(false);
     setTimeout(() => { const t = $("#note-text"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }, 30);
   }
   function closeNote() {
@@ -747,14 +807,16 @@
     if (noteOpener && document.contains(noteOpener)) noteOpener.focus();
   }
   function saveNote() {
-    const text = $("#note-text").value.trim();
-    const had = !!store.notes[noteWord.id];
-    if (text) store.notes[noteWord.id] = text; else delete store.notes[noteWord.id];  // an empty note removes it
-    save();
-    const id = noteWord.id;
+    const id = noteWord.id, text = $("#note-text").value.trim(), had = !!noteText(id);
+    // An empty note removes it. A deleted note keeps an empty entry with its time, so merging an older backup can't bring it back.
+    if (text) store.notes[id] = { text, updated: Date.now() };
+    else if (had) store.notes[id] = { text: "", updated: Date.now() };
+    if (text || had) touch();
+    const ok = save();
     closeNote();
     drawTable();                                          // refresh the Notes indicator
     const btn = $(`.note-edit[data-note="${id}"]`); if (btn) btn.focus();
+    if (!ok) return toast("Couldn't save: browser storage is full. Export a backup from the Progress page.");
     toast(text ? "Đã lưu! Note saved." : had ? "Note removed." : "Nothing to save.");
   }
   // Leaving edit mode by the overlay, ×, Cancel or Esc: ask first if there are unsaved changes.
@@ -764,6 +826,19 @@
     $("#note-overlay").classList.add("confirming");
     $("#confirm-save").focus();
   }
+  // Obsidian-style shortcuts: wrap the selection in a marker, or unwrap it if it's already wrapped.
+  function wrapSelection(mark) {
+    const t = $("#note-text"), v = t.value;
+    let a = t.selectionStart, b = t.selectionEnd;
+    const m = mark.length;
+    if (v.slice(a - m, a) === mark && v.slice(b, b + m) === mark) {
+      t.setRangeText(v.slice(a, b), a - m, b + m, "select");
+    } else {
+      t.setRangeText(mark + v.slice(a, b) + mark, a, b, "select");
+      t.setSelectionRange(a + m, b + m);
+    }
+    t.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   $("#browse-table").addEventListener("click", (e) => {
     const b = e.target.closest("[data-note]"); if (!b) return;
     const w = BY_ID.get(b.dataset.note); if (w) openNote(w, b);
@@ -771,6 +846,7 @@
   $("#note-text").addEventListener("input", () => {
     $("#note-status").textContent = noteDirty() ? "Unsaved changes" : "";
   });
+  $$("[data-nmode]").forEach((b) => { b.onclick = () => setNoteMode(b.dataset.nmode === "preview"); });
   $("#note-overlay").addEventListener("mousedown", (e) => {
     if (e.target !== e.currentTarget) return;           // only clicks on the dark backdrop itself
     if (!$("#note-confirm").classList.contains("hidden")) return;
@@ -781,19 +857,29 @@
   $("#note-save").onclick = saveNote;
   $("#confirm-save").onclick = saveNote;
   $("#confirm-discard").onclick = closeNote;
-  $("#confirm-back").onclick = () => { $("#note-confirm").classList.add("hidden"); $("#note-overlay").classList.remove("confirming"); $("#note-text").focus(); };
+  $("#confirm-back").onclick = () => { $("#note-confirm").classList.add("hidden"); $("#note-overlay").classList.remove("confirming"); (notePreview ? $("#note-preview") : $("#note-text")).focus(); };
   $("#note-overlay").addEventListener("keydown", (e) => {
     const confirming = !$("#note-confirm").classList.contains("hidden");
+    const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     if (e.key === "Escape") { e.preventDefault(); if (confirming) $("#confirm-back").click(); else requestClose(); return; }
-    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !confirming) { e.preventDefault(); saveNote(); return; }
-    if (e.key === "Tab") {                                // keep keyboard focus inside the open window
-      const box = confirming ? $("#note-confirm") : $(".note-window");
-      const f = $$("button, textarea", box);
-      const first = f[0], last = f[f.length - 1];
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    if (confirming) { if (e.key === "Tab") trapTab(e, $("#note-confirm")); return; }
+    if (mod && e.key === "Enter") { e.preventDefault(); saveNote(); return; }
+    if (mod && k === "e") { e.preventDefault(); setNoteMode(!notePreview); return; }
+    if (mod && !notePreview && e.target.id === "note-text") {
+      if (k === "b" && !e.shiftKey) { e.preventDefault(); return wrapSelection("**"); }
+      if (k === "i" && !e.shiftKey) { e.preventDefault(); return wrapSelection("*"); }
+      if (k === "h" && e.shiftKey) { e.preventDefault(); return wrapSelection("=="); }
     }
+    if (e.key === "Tab") trapTab(e, $(".note-window"));
   });
+  // Keep keyboard focus inside an open window.
+  function trapTab(e, box) {
+    const f = $$("button, textarea, [tabindex='0']", box).filter((el) => el.offsetParent !== null && !el.disabled);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
 
   // ---------- stats ----------
   function renderStats() {
@@ -816,28 +902,223 @@
     const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (13 - i)); return d; });
     const vals = days.map((d) => store.history[d.toLocaleDateString("en-CA")] || 0);
     const max = Math.max(10, ...vals);
+    renderDataStatus();
     $("#history").innerHTML = days.map((d, i) => `<div class="col" title="${d.toDateString()}: ${vals[i]} reviews">
       <span class="v">${vals[i] || ""}</span><i style="height:${(vals[i] / max) * 100}%"></i>
       <span class="d">${d.toLocaleDateString("en-AU", { weekday: "narrow" })}</span></div>`).join("");
   }
-  $("#export").onclick = () => {
-    const blob = new Blob([JSON.stringify(store, null, 1)], { type: "application/json" });
+  // ---------- your data: backups, import, reminders ----------
+  // Backup file: { app: "hoc-tu", format: 2, exportedAt, progress, history, notes, settings }.
+  // Older backups (plain dump of the store, no "format") can still be imported.
+  const BACKUP_FORMAT = 2;
+  const BACKUP_EVERY = 7 * DAY;           // remind after a week of changes that aren't in a backup
+  const SNOOZE = 2 * DAY;
+  const STORAGE_BUDGET = 2500000;         // characters; a cautious estimate of the browser's ~5 MB localStorage limit
+  const storageUsed = () => { try { return (localStorage.getItem(KEY) || JSON.stringify(store)).length; } catch (e) { return JSON.stringify(store).length; } };
+  const storagePct = () => Math.min(100, (storageUsed() / STORAGE_BUDGET) * 100);
+  const fmtDate = (t) => new Date(t).toLocaleString("en-AU", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const daysAgo = (t) => { const d = calDay(Date.now()) - calDay(t); return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+  function download(name, text, type) {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob); a.download = `hoc-tu-progress-${today()}.json`; a.click();
-  };
+    a.href = URL.createObjectURL(new Blob([text], { type }));
+    a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+  const fileStamp = () => { const d = new Date(); return `${today()}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}`; };
+  function exportBackup(prefix) {
+    const data = { app: "hoc-tu", format: BACKUP_FORMAT, exportedAt: new Date().toISOString(),
+      progress: store.progress, history: store.history, notes: store.notes, settings: store.settings };
+    download(`${prefix || "hoc-tu-backup"}-${fileStamp()}.json`, JSON.stringify(data, null, 1), "application/json");
+    Object.assign(store.meta, { lastBackup: Date.now(), since: 0, snoozeUntil: 0 });
+    save(); renderBackupBanner();
+    if (current.view === "stats") renderDataStatus();
+  }
+
+  // Check a backup file and turn it into clean data. Throws with a readable message if it isn't one.
+  function readBackup(data) {
+    if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("That file isn't a Học Từ backup.");
+    if (data.app && data.app !== "hoc-tu") throw new Error("That file isn't a Học Từ backup.");
+    if (data.format > BACKUP_FORMAT) throw new Error("That backup was made by a newer version of Học Từ.");
+    if (!data.progress || typeof data.progress !== "object") throw new Error("That file isn't a Học Từ backup.");
+    let raw = data.progress;
+    const keys = Object.keys(raw);
+    if (keys.length && keys.every((k) => /^\d{1,5}$/.test(k))) {           // very old backups keyed by row number
+      const moved = {}; keys.forEach((k) => { const w = WORDS[+k]; if (w) moved[w.id] = raw[k]; }); raw = moved;
+    }
+    const num = (x) => (Number.isFinite(+x) && +x >= 0 ? +x : 0);
+    const progress = {};
+    Object.keys(raw).forEach((id) => {
+      const p = raw[id];
+      if (!p || typeof p !== "object" || !Number.isFinite(+p.box)) return;
+      progress[id] = { box: Math.max(0, Math.min(INTERVALS.length - 1, Math.round(+p.box))), due: num(p.due), seen: num(p.seen), right: num(p.right), wrong: num(p.wrong) };
+      if (num(p.last)) progress[id].last = num(p.last);
+    });
+    const history = {};
+    Object.keys(data.history || {}).forEach((d) => { if (/^\d{4}-\d{2}-\d{2}$/.test(d) && num(data.history[d])) history[d] = num(data.history[d]); });
+    const exported = Date.parse(data.exportedAt);
+    return { progress, history, notes: normaliseNotes(data.notes, 0), hasNotes: !!data.notes,
+      settings: data.settings && typeof data.settings === "object" ? data.settings : {}, exportedAt: Number.isFinite(exported) ? exported : 0 };
+  }
+  // "Newest wins" merge: per word for progress (by last review), per note (by last edit), per day for history (higher count).
+  function planMerge(b) {
+    const plan = { progress: [], notes: [], history: [] };
+    Object.keys(b.progress).forEach((id) => {
+      const mine = store.progress[id];
+      if (!mine || (b.progress[id].last || 0) > (mine.last || 0)) plan.progress.push(id);
+    });
+    Object.keys(b.notes).forEach((id) => {
+      const mine = store.notes[id], theirs = b.notes[id];
+      if (mine ? theirs.updated > mine.updated && theirs.text !== mine.text : theirs.text) plan.notes.push(id);
+    });
+    Object.keys(b.history).forEach((d) => { if (b.history[d] > (store.history[d] || 0)) plan.history.push(d); });
+    return plan;
+  }
+  function applyMerge(b, plan) {
+    plan.progress.forEach((id) => { store.progress[id] = b.progress[id]; });
+    plan.notes.forEach((id) => { store.notes[id] = b.notes[id]; });
+    plan.history.forEach((d) => { store.history[d] = b.history[d]; });
+    if (plan.progress.length || plan.notes.length || plan.history.length) touch();
+  }
+  function applyReplace(b) {
+    store.progress = b.progress;
+    store.history = b.history;
+    if (b.hasNotes) store.notes = b.notes;             // a backup from before notes existed leaves your notes alone
+    store.settings = Object.assign(store.settings, b.settings);
+    Object.assign(store.meta, { since: 0, snoozeUntil: 0 }); // this device now matches the backup file
+  }
+
+  // ---------- small dialog (import preview, reset) ----------
+  let dlgResolve = null, dlgOpener = null;
+  function ask(title, html, buttons) {
+    dlgOpener = document.activeElement;
+    $("#dlg-title").textContent = title;
+    $("#dlg-body").innerHTML = html;
+    $("#dlg-buttons").innerHTML = buttons.map((b, i) => `<button class="${b.cls}" data-dlg="${i}">${esc(b.label)}</button>`).join("");
+    $("#dlg-overlay").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    setTimeout(() => $("#dlg-buttons button").focus(), 30);
+    return new Promise((res) => { dlgResolve = (i) => res(i === null ? null : buttons[i].value); });
+  }
+  function closeDlg(i) {
+    $("#dlg-overlay").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+    const r = dlgResolve; dlgResolve = null;
+    if (dlgOpener && document.contains(dlgOpener)) dlgOpener.focus();
+    if (r) r(i);
+  }
+  $("#dlg-buttons").addEventListener("click", (e) => { const b = e.target.closest("[data-dlg]"); if (b) closeDlg(+b.dataset.dlg); });
+  $("#dlg-overlay").addEventListener("mousedown", (e) => { if (e.target === e.currentTarget) closeDlg(null); });
+  $("#dlg-overlay").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); closeDlg(null); }
+    if (e.key === "Tab") trapTab(e, $("#dlg-overlay .dlg"));
+  });
+
+  $("#export").onclick = () => { exportBackup(); toast("Backup downloaded. Keep it somewhere safe."); };
   $("#import").onchange = async (e) => {
-    const f = e.target.files[0]; if (!f) return;
-    try {
-      const data = JSON.parse(await f.text());
-      if (!data.progress) throw new Error();
-      Object.assign(store, { progress: data.progress, history: data.history || {}, notes: data.notes || store.notes, settings: Object.assign(store.settings, data.settings || {}) });
-      save(); renderStats(); toast("Progress imported.");
-    } catch (err) { toast("That file doesn't look like a progress backup."); }
+    const f = e.target.files[0]; e.target.value = "";     // so picking the same file again still works
+    if (!f) return;
+    let b;
+    try { b = readBackup(JSON.parse(await f.text())); }
+    catch (err) { return toast(err instanceof SyntaxError ? "That file isn't a Học Từ backup." : err.message); }
+    const plan = planMerge(b);
+    const nNotes = Object.keys(b.notes).filter((id) => b.notes[id].text).length;
+    const changes = plan.progress.length + plan.notes.length;
+    const html = `<p>${b.exportedAt ? `Backup from <b>${esc(fmtDate(b.exportedAt))}</b>` : "An older backup (no date saved)"}, containing:</p>
+      <ul class="dlg-list"><li>progress for <b>${plural(Object.keys(b.progress).length, "word")}</b></li>
+        <li><b>${b.hasNotes ? plural(nNotes, "note") : "no notes"}</b></li><li>review history for <b>${plural(Object.keys(b.history).length, "day")}</b></li></ul>
+      <p><b>Merge</b> (recommended) keeps the newest version of each word and note.
+        ${changes ? `It would add or update <b>${plural(plan.progress.length, "word")}</b> and <b>${plural(plan.notes.length, "note")}</b>.` : "Everything in it is already here or older, so nothing would change."}
+        Nothing newer on this device is lost.</p>
+      <p><b>Replace</b> makes this device match the backup exactly. A safety copy of your current data downloads first.</p>`;
+    const choice = await ask("Import backup", html, [
+      { label: "Merge", cls: "primary", value: "merge" }, { label: "Replace", cls: "danger", value: "replace" }, { label: "Cancel", cls: "ghost", value: null }]);
+    if (choice === "merge") {
+      applyMerge(b, plan);
+      save(); renderStats(); toast(changes ? `Merged: ${plural(plan.progress.length, "word")} and ${plural(plan.notes.length, "note")} updated.` : "Nothing to merge. You're already up to date.");
+    } else if (choice === "replace") {
+      exportBackup("hoc-tu-safety-before-import");
+      applyReplace(b);
+      save(); renderStats(); toast("Replaced with the backup. A safety copy of your old data was downloaded.");
+    }
   };
-  $("#reset").onclick = () => {
-    if (!confirm("Reset all progress? This can't be undone (export a backup first if unsure).")) return;
-    store.progress = {}; store.history = {}; save(); renderStats(); toast("Progress reset.");
+  $(".file-btn").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#import").click(); } });
+  $("#reset").onclick = async () => {
+    const ok = await ask("Reset all progress?", `<p>This clears practice progress and review history for every word. Your <b>notes</b> and settings are kept.</p>
+      <p>A safety copy downloads first, so you can undo this by importing it.</p>`,
+      [{ label: "Reset progress", cls: "danger", value: true }, { label: "Cancel", cls: "ghost", value: null }]);
+    if (!ok) return;
+    exportBackup("hoc-tu-safety-before-reset");
+    store.progress = {}; store.history = {}; save(); renderStats(); toast("Progress reset. A safety copy was downloaded.");
   };
+
+  // Notes as one Markdown file for Obsidian: # level, ## topic, then a callout per word holding the note.
+  $("#export-notes").onclick = () => {
+    const tree = new Map(); let count = 0;
+    WORDS.forEach((w) => {
+      const t = noteText(w.id); if (!t) return;
+      if (!tree.has(w.level)) tree.set(w.level, new Map());
+      const cats = tree.get(w.level);
+      if (!cats.has(w.cat)) cats.set(w.cat, []);
+      cats.get(w.cat).push(w); count++;
+    });
+    const orphans = noteCount() - count;                   // notes for words no longer in the spreadsheet
+    if (!count) return toast("You don't have any notes yet. Add one from the Word list.");
+    const lines = ["# Học Từ notes", "", `Exported ${today()} · ${plural(count, "note")}`, ""];
+    tree.forEach((cats, level) => {
+      lines.push(`## ${level}`, "");
+      cats.forEach((ws, cat) => {
+        lines.push(`### ${cat}`, "");
+        ws.forEach((w) => {
+          lines.push(`> [!note] ${w.vi} — ${w.en}`);
+          noteText(w.id).split(/\r?\n/).forEach((l) => lines.push(l ? `> ${l}` : ">"));
+          lines.push("");
+        });
+      });
+    });
+    download(`hoc-tu-notes-${today()}.md`, lines.join("\n"), "text/markdown");
+    toast(`Exported ${plural(count, "note")} for Obsidian.` + (orphans > 0 ? ` (${orphans} for removed words skipped.)` : ""));
+  };
+
+  function renderDataStatus() {
+    const m = store.meta, pct = storagePct();
+    $("#data-status").innerHTML = [
+      `Last backup: <b>${m.lastBackup ? esc(daysAgo(m.lastBackup)) : "never"}</b>`,
+      `<b>${plural(noteCount(), "note")}</b>`,
+      `Storage: <b class="${pct >= 80 ? "warn" : ""}">${pct < 1 ? "under 1" : Math.round(pct)}% used</b>`,
+    ].join(" · ");
+  }
+
+  // Banner at the top of the app: save failed, storage nearly full, or a backup is due.
+  function backupNeed() {
+    const m = store.meta, now = Date.now();
+    if (saveFailed) return { kind: "fail" };
+    const pct = storagePct();
+    if (pct >= 80 && now >= m.snoozeUntil) return { kind: "full", pct };
+    if (m.since && now - m.since >= BACKUP_EVERY && now >= m.snoozeUntil) return { kind: "due" };
+    return null;
+  }
+  function renderBackupBanner() {
+    const el = $("#backup-banner");
+    if (!el) return;
+    const need = $("#view-play").classList.contains("active") ? null : backupNeed();   // never interrupt a practice session
+    el.classList.toggle("hidden", !need);
+    if (!need) return;
+    const m = store.meta;
+    const msg = need.kind === "fail" ? "<b>Your browser's storage is full, so new changes aren't being saved.</b> Export a backup now, then shorten some long notes to free up space."
+      : need.kind === "full" ? `<b>Storage is ${Math.round(need.pct)}% full.</b> Export a backup so nothing gets lost if it fills up.`
+      : `<b>Time for a backup.</b> ${m.lastBackup ? `Your last one was ${esc(daysAgo(m.lastBackup))}` : "You haven't made one yet"}, and you've studied since then.`;
+    el.className = "backup-banner " + (need.kind === "fail" ? "bad" : "");
+    el.innerHTML = `<span>${msg}</span><span class="row gap"><button class="primary" data-bk="export">Export backup</button>`
+      + (need.kind === "fail" ? "" : `<button class="ghost" data-bk="later">Remind me later</button>`) + `</span>`;
+  }
+  $("#backup-banner").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-bk]"); if (!b) return;
+    if (b.dataset.bk === "export") { exportBackup(); toast("Backup downloaded. Keep it somewhere safe."); }
+    else { store.meta.snoozeUntil = Date.now() + SNOOZE; save(); renderBackupBanner(); }
+  });
 
   // ---------- toast ----------
   let toastT;

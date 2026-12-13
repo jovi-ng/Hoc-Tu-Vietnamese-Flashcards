@@ -23,6 +23,7 @@
   </header>
 
   <main id="app">
+    <div class="backup-banner hidden" id="backup-banner" role="status"></div>
     <!-- HOME -->
     <section id="view-home" class="view active">
       <div class="hero">
@@ -168,10 +169,12 @@
       <h2>Last 14 days</h2>
       <div class="spark" id="history"></div>
       <h2>Your data</h2>
-      <p class="muted small">Progress is saved in this browser (localStorage). Export a backup to move it to another browser.</p>
+      <p class="muted small">Progress and notes are saved in this browser only. Opening the app from <code>localhost</code> and opening <code>index.html</code> directly keep separate data. Use a backup to move between them, or to another browser or computer.</p>
+      <p class="small data-status" id="data-status"></p>
       <div class="row gap wrap">
-        <button class="secondary" id="export">Export progress</button>
-        <label class="secondary file-btn">Import progress<input type="file" id="import" accept=".json" hidden /></label>
+        <button class="secondary" id="export">Export backup</button>
+        <label class="secondary file-btn" tabindex="0">Import backup<input type="file" id="import" accept=".json,application/json" hidden /></label>
+        <button class="secondary" id="export-notes" title="One Markdown file with all your notes, ready for an Obsidian vault">Export notes (Markdown)</button>
         <button class="danger" id="reset">Reset all progress</button>
       </div>
     </section>
@@ -191,7 +194,13 @@
         </div>
         <button class="note-x" id="note-close" title="Close (Esc)" aria-label="Close">×</button>
       </div>
-      <textarea id="note-text" maxlength="5000" placeholder="Write anything that helps you remember this word: example sentences, mnemonics, how it differs from a similar word…"></textarea>
+      <div class="note-tabs" role="group" aria-label="Note view">
+        <button class="on" data-nmode="edit" aria-pressed="true">Edit</button>
+        <button data-nmode="preview" aria-pressed="false">Preview</button>
+        <span class="muted small md-hint"><code># Heading</code> <code>**bold**</code> <code>*italic*</code> <code>==highlight==</code> · Ctrl+E to switch</span>
+      </div>
+      <textarea id="note-text" maxlength="5000" placeholder="Write anything that helps you remember this word: example sentences, mnemonics, how it differs from a similar word…&#10;&#10;Formatting works like Obsidian: # Heading, **bold**, *italic*, ==highlight==."></textarea>
+      <div class="note-preview md hidden-el" id="note-preview" tabindex="0" aria-label="Note preview"></div>
       <div class="note-foot">
         <span class="muted small" id="note-status"></span>
         <div class="row gap">
@@ -208,6 +217,15 @@
         <button class="danger" id="confirm-discard">Discard</button>
         <button class="ghost" id="confirm-back">Keep editing</button>
       </div>
+    </div>
+  </div>
+
+  <!-- SMALL DIALOG (import preview, reset) -->
+  <div class="overlay hidden" id="dlg-overlay">
+    <div class="confirm-window dlg" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title">
+      <h3 id="dlg-title"></h3>
+      <div id="dlg-body" class="small"></div>
+      <div class="row gap wrap" id="dlg-buttons"></div>
     </div>
   </div>
 
