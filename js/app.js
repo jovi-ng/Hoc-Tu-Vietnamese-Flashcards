@@ -22,7 +22,7 @@
     return {
       progress: s.progress || {},          // id -> {box, due, seen, right, wrong, last}
       history: s.history || {},            // yyyy-mm-dd -> reviews
-      settings: Object.assign({ level: LEVELS[0] || "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded" }, s.settings || {}),
+      settings: Object.assign({ level: LEVELS[0] || "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded", hiddenCols: [] }, s.settings || {}),
     };
   }
   // Older versions keyed progress by row number; move it to the stable word IDs.
@@ -576,7 +576,22 @@
 
   // ---------- browse ----------
   let browseLevel = "All";
+  const BROWSE_COLS = ["Listen", "Vietnamese", "English", "Topic", "Strength"];
+  function renderCols() {
+    const hidden = store.settings.hiddenCols || [];
+    $("#browse-cols").innerHTML = `<span class="muted small">Columns:</span>` + BROWSE_COLS.map((c, i) =>
+      `<button class="chip ${hidden.includes(i) ? "" : "on"}" data-col="${i}" aria-pressed="${!hidden.includes(i)}">${esc(c)}</button>`).join("");
+    const t = $("#browse-table");
+    BROWSE_COLS.forEach((_, i) => t.classList.toggle("hide-c" + (i + 1), hidden.includes(i)));
+  }
+  $("#browse-cols").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-col]"); if (!b) return;
+    const i = +b.dataset.col, hidden = store.settings.hiddenCols || [];
+    store.settings.hiddenCols = hidden.includes(i) ? hidden.filter((x) => x !== i) : [...hidden, i];
+    save(); renderCols();
+  });
   function renderBrowse() {
+    renderCols();
     $("#browse-filters").innerHTML = ["All", ...LEVELS].map((l) => `<button class="chip ${l === browseLevel ? "on" : ""}" data-bl="${esc(l)}">${esc(l)}</button>`).join("")
       + `<button class="chip" data-bl="__due">Due now</button><button class="chip" data-bl="__weak">Struggling</button>`;
     drawTable();
