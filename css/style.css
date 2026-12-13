@@ -217,7 +217,34 @@ td .speak { width: 32px; height: 32px; font-size: .95rem; }
 #browse-table.hide-c3 tr > :nth-child(3):not([colspan]),
 #browse-table.hide-c4 tr > :nth-child(4):not([colspan]),
 #browse-table.hide-c5 tr > :nth-child(5):not([colspan]),
-#browse-table.hide-c6 tr > :nth-child(6):not([colspan]) { display: none; }
+#browse-table.hide-c6 tr > :nth-child(6):not([colspan]),
+#browse-table.hide-c7 tr > :nth-child(7):not([colspan]) { display: none; }
+/* notes column */
+td.note-cell { white-space: nowrap; }
+.note-mark { display: inline-block; min-width: 2.6rem; font-size: .8rem; color: var(--muted); }
+.note-mark.has { font-weight: 700; color: var(--green); background: var(--green-soft); border-radius: 999px; padding: .05rem .55rem; text-align: center; min-width: 0; }
+.note-edit { width: 30px; height: 30px; margin-left: .35rem; border-radius: 8px; color: var(--muted); display: inline-grid; place-items: center; vertical-align: middle; transition: .12s; }
+.note-edit:hover, .note-edit:focus-visible { background: var(--green-soft); color: var(--green); }
+/* note editor: dark overlay + large window */
+body.modal-open { overflow: hidden; }
+.overlay { position: fixed; inset: 0; z-index: 40; background: rgba(15, 22, 18, .62); display: grid; place-items: center; padding: 4vh 4vw; animation: fade-in .18s ease; }
+.overlay.hidden { display: none; }
+@keyframes fade-in { from { opacity: 0; } }
+.note-window { width: min(1100px, 88vw); height: 84vh; background: var(--paper); border-radius: 22px; box-shadow: 0 20px 60px rgba(0,0,0,.35); display: flex; flex-direction: column; padding: 1.4rem 1.6rem; gap: 1rem; animation: pop .22s cubic-bezier(.2,.9,.3,1.2); }
+@keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.97); } }
+.note-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.note-head p { margin: 0; }
+.note-head h2 { margin: .1rem 0; font-size: 1.8rem; color: var(--green); }
+.note-x { width: 38px; height: 38px; border-radius: 50%; font-size: 1.5rem; line-height: 1; color: var(--muted); flex: none; }
+.note-x:hover { background: var(--bg); color: var(--ink); }
+#note-text { flex: 1; width: 100%; resize: none; padding: 1rem 1.1rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font: inherit; font-size: 1.05rem; line-height: 1.6; outline: none; }
+#note-text:focus { border-color: var(--green-2); box-shadow: 0 0 0 3px var(--green-soft); }
+.note-foot { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.confirm-window { position: absolute; z-index: 1; width: min(480px, 92vw); background: var(--paper); border-radius: 18px; padding: 1.4rem 1.5rem; box-shadow: 0 20px 60px rgba(0,0,0,.45); outline: 4px solid rgba(255,255,255,.1); animation: pop .18s ease; }
+.confirm-window h3 { margin: 0 0 .3rem; }
+.confirm-window p { margin: 0 0 1rem; }
+.confirm-window.hidden { display: none; }
+.overlay.confirming .note-window { filter: brightness(.55); pointer-events: none; transition: filter .15s; }
 td.age { font-weight: 700; font-size: .9rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
 td.age-ok { color: var(--green-2); }
 td.age-warn { color: #9a6a00; } /* darker than --gold so it stays readable on white */

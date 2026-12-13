@@ -22,6 +22,7 @@
     return {
       progress: s.progress || {},          // id -> {box, due, seen, right, wrong, last}
       history: s.history || {},            // yyyy-mm-dd -> reviews
+      notes: s.notes || {},                // id -> the user's own note text
       settings: Object.assign({ level: LEVELS[0] || "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded", hiddenCols: [] }, s.settings || {}),
     };
   }
@@ -576,7 +577,7 @@
 
   // ---------- browse ----------
   let browseLevel = "All";
-  const BROWSE_COLS = ["Listen", "Vietnamese", "English", "Topic", "Strength", "Last review"];
+  const BROWSE_COLS = ["Listen", "Vietnamese", "English", "Topic", "Strength", "Last review", "Notes"];
 
   // ---------- days since last review ----------
   // Counted in calendar days (local time), so a word reviewed late last night shows "1 day" this morning.
@@ -704,8 +705,8 @@
       const b = strength(w);
       const dots = Array.from({ length: 5 }, (_, i) => `<i class="${i < b ? "on" : ""}"></i>`).join("");
       return `<tr><td>${speakBtn(w.vi)}</td><td class="vi">${esc(w.vi)}</td><td>${esc(w.en)}</td><td class="muted small">${esc(w.level)} · ${esc(w.cat)}</td>
-        <td><span class="dots" title="${b < 0 ? "new" : "box " + b}">${dots}</span></td>${ageCell(w)}</tr>`;
-    }).join("") + (rows.length > shown.length ? `<tr><td colspan="6" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
+        <td><span class="dots" title="${b < 0 ? "new" : "box " + b}">${dots}</span></td>${ageCell(w)}${noteCell(w)}</tr>`;
+    }).join("") + (rows.length > shown.length ? `<tr><td colspan="7" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
   }
   $("#browse-filters").addEventListener("click", (e) => {
     const b = e.target.closest("[data-bl]"); if (!b) return;
@@ -714,6 +715,85 @@
     drawTable();
   });
   $("#search").addEventListener("input", drawTable);
+
+  // ---------- notes ----------
+  // The user's own notes per word, stored in store.notes keyed by word ID.
+  const PENCIL = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`;
+  function noteCell(w) {
+    const n = store.notes[w.id];
+    const mark = n ? `<span class="note-mark has" title="${esc(n.length > 120 ? n.slice(0, 120) + "…" : n)}">Note</span>`
+      : `<span class="note-mark" title="No note yet">—</span>`;
+    return `<td class="note-cell">${mark}<button class="note-edit" data-note="${esc(w.id)}" title="${n ? "Edit note" : "Add a note"}" aria-label="${n ? "Edit" : "Add"} note for ${esc(w.vi)}">${PENCIL}</button></td>`;
+  }
+  let noteWord = null, noteOpener = null;
+  const noteDirty = () => noteWord && $("#note-text").value !== (store.notes[noteWord.id] || "");
+  function openNote(w, opener) {
+    noteWord = w; noteOpener = opener;
+    $("#note-title").textContent = w.vi;
+    $("#note-en").textContent = w.en;
+    $("#note-text").value = store.notes[w.id] || "";
+    $("#note-status").textContent = store.notes[w.id] ? "" : "No note yet";
+    $("#note-confirm").classList.add("hidden");
+    $("#note-overlay").classList.remove("hidden");
+    document.body.classList.add("modal-open");
+    setTimeout(() => { const t = $("#note-text"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }, 30);
+  }
+  function closeNote() {
+    $("#note-overlay").classList.add("hidden");
+    $("#note-overlay").classList.remove("confirming");
+    $("#note-confirm").classList.add("hidden");
+    document.body.classList.remove("modal-open");
+    noteWord = null;
+    if (noteOpener && document.contains(noteOpener)) noteOpener.focus();
+  }
+  function saveNote() {
+    const text = $("#note-text").value.trim();
+    const had = !!store.notes[noteWord.id];
+    if (text) store.notes[noteWord.id] = text; else delete store.notes[noteWord.id];  // an empty note removes it
+    save();
+    const id = noteWord.id;
+    closeNote();
+    drawTable();                                          // refresh the Notes indicator
+    const btn = $(`.note-edit[data-note="${id}"]`); if (btn) btn.focus();
+    toast(text ? "Đã lưu! Note saved." : had ? "Note removed." : "Nothing to save.");
+  }
+  // Leaving edit mode by the overlay, ×, Cancel or Esc: ask first if there are unsaved changes.
+  function requestClose() {
+    if (!noteDirty()) return closeNote();
+    $("#note-confirm").classList.remove("hidden");
+    $("#note-overlay").classList.add("confirming");
+    $("#confirm-save").focus();
+  }
+  $("#browse-table").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-note]"); if (!b) return;
+    const w = BY_ID.get(b.dataset.note); if (w) openNote(w, b);
+  });
+  $("#note-text").addEventListener("input", () => {
+    $("#note-status").textContent = noteDirty() ? "Unsaved changes" : "";
+  });
+  $("#note-overlay").addEventListener("mousedown", (e) => {
+    if (e.target !== e.currentTarget) return;           // only clicks on the dark backdrop itself
+    if (!$("#note-confirm").classList.contains("hidden")) return;
+    requestClose();
+  });
+  $("#note-close").onclick = requestClose;
+  $("#note-cancel").onclick = requestClose;
+  $("#note-save").onclick = saveNote;
+  $("#confirm-save").onclick = saveNote;
+  $("#confirm-discard").onclick = closeNote;
+  $("#confirm-back").onclick = () => { $("#note-confirm").classList.add("hidden"); $("#note-overlay").classList.remove("confirming"); $("#note-text").focus(); };
+  $("#note-overlay").addEventListener("keydown", (e) => {
+    const confirming = !$("#note-confirm").classList.contains("hidden");
+    if (e.key === "Escape") { e.preventDefault(); if (confirming) $("#confirm-back").click(); else requestClose(); return; }
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !confirming) { e.preventDefault(); saveNote(); return; }
+    if (e.key === "Tab") {                                // keep keyboard focus inside the open window
+      const box = confirming ? $("#note-confirm") : $(".note-window");
+      const f = $$("button, textarea", box);
+      const first = f[0], last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+  });
 
   // ---------- stats ----------
   function renderStats() {
@@ -750,7 +830,7 @@
     try {
       const data = JSON.parse(await f.text());
       if (!data.progress) throw new Error();
-      Object.assign(store, { progress: data.progress, history: data.history || {}, settings: Object.assign(store.settings, data.settings || {}) });
+      Object.assign(store, { progress: data.progress, history: data.history || {}, notes: data.notes || store.notes, settings: Object.assign(store.settings, data.settings || {}) });
       save(); renderStats(); toast("Progress imported.");
     } catch (err) { toast("That file doesn't look like a progress backup."); }
   };

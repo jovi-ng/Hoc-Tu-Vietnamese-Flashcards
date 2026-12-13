@@ -154,7 +154,7 @@
       <div class="row gap wrap dev-panel hidden" id="dev-panel"></div>
       <p class="muted small" id="browse-count"></p>
       <div class="table-wrap"><table id="browse-table">
-        <thead><tr><th></th><th>Vietnamese</th><th>English</th><th>Topic</th><th>Strength</th><th>Last review</th></tr></thead>
+        <thead><tr><th></th><th>Vietnamese</th><th>English</th><th>Topic</th><th>Strength</th><th>Last review</th><th>Notes</th></tr></thead>
         <tbody></tbody>
       </table></div>
     </section>
@@ -180,6 +180,37 @@
   <div id="toast"></div>
 
   <script src="data/words.js"></script>
+  <!-- NOTE EDITOR (opened from the Word list) -->
+  <div class="overlay hidden" id="note-overlay">
+    <div class="note-window" role="dialog" aria-modal="true" aria-labelledby="note-title">
+      <div class="note-head">
+        <div>
+          <p class="muted small">Your note for</p>
+          <h2 id="note-title"></h2>
+          <p class="muted" id="note-en"></p>
+        </div>
+        <button class="note-x" id="note-close" title="Close (Esc)" aria-label="Close">×</button>
+      </div>
+      <textarea id="note-text" maxlength="5000" placeholder="Write anything that helps you remember this word: example sentences, mnemonics, how it differs from a similar word…"></textarea>
+      <div class="note-foot">
+        <span class="muted small" id="note-status"></span>
+        <div class="row gap">
+          <button class="ghost" id="note-cancel">Cancel</button>
+          <button class="primary" id="note-save">Save note</button>
+        </div>
+      </div>
+    </div>
+    <div class="confirm-window hidden" id="note-confirm" role="alertdialog" aria-modal="true" aria-labelledby="note-confirm-title">
+      <h3 id="note-confirm-title">Save your changes?</h3>
+      <p class="muted small">You edited this note. Do you want to save it before closing?</p>
+      <div class="row gap wrap">
+        <button class="primary" id="confirm-save">Save</button>
+        <button class="danger" id="confirm-discard">Discard</button>
+        <button class="ghost" id="confirm-back">Keep editing</button>
+      </div>
+    </div>
+  </div>
+
   <script src="data/audio.js"></script>
   <script src="js/tones.js"></script>
   <script src="js/app.js"></script>
