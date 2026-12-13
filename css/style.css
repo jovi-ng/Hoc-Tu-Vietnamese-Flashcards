@@ -196,7 +196,15 @@ td .speak { width: 32px; height: 32px; font-size: .95rem; }
 #browse-table.hide-c2 tr > :nth-child(2):not([colspan]),
 #browse-table.hide-c3 tr > :nth-child(3):not([colspan]),
 #browse-table.hide-c4 tr > :nth-child(4):not([colspan]),
-#browse-table.hide-c5 tr > :nth-child(5):not([colspan]) { display: none; }
+#browse-table.hide-c5 tr > :nth-child(5):not([colspan]),
+#browse-table.hide-c6 tr > :nth-child(6):not([colspan]) { display: none; }
+td.age { font-weight: 700; font-size: .9rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+td.age-ok { color: var(--green-2); }
+td.age-warn { color: #9a6a00; } /* darker than --gold so it stays readable on white */
+td.age-old { color: var(--red); }
+.dev-panel { align-items: center; margin: 0 0 .6rem; padding: .4rem .7rem; border: 1.5px dashed var(--gold); border-radius: 12px; background: var(--gold-soft); }
+.dev-panel .chip { padding: .2rem .6rem; font-size: .8rem; }
+.dev-panel.hidden { display: none; }
 .table-wrap { background: var(--paper); border-radius: var(--radius); box-shadow: var(--shadow); overflow: auto; }
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: .75rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: .75rem; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--paper); }

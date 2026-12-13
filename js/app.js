@@ -576,7 +576,47 @@
 
   // ---------- browse ----------
   let browseLevel = "All";
-  const BROWSE_COLS = ["Listen", "Vietnamese", "English", "Topic", "Strength"];
+  const BROWSE_COLS = ["Listen", "Vietnamese", "English", "Topic", "Strength", "Last review"];
+
+  // ---------- days since last review ----------
+  // Counted in calendar days (local time), so a word reviewed late last night shows "1 day" this morning.
+  // Dev tool: open the app with ?dev in the URL to get buttons that push the counter forward.
+  const DEV = /[?&]dev\b/.test(location.search);
+  const DEV_KEY = "hoc-tu-dev-offset";
+  let devOffset = 0;
+  if (DEV) { try { devOffset = Math.max(0, parseInt(localStorage.getItem(DEV_KEY), 10) || 0); } catch (e) { /* ignore */ } }
+  const calDay = (t) => { const d = new Date(t); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY); };
+  function daysSince(w) {
+    const p = P(w.id);
+    if (!p || !p.last) return null;                     // never reviewed
+    return calDay(Date.now()) - calDay(p.last) + devOffset;
+  }
+  function ageCell(w) {
+    const d = daysSince(w);
+    if (d === null) return `<td class="age muted small" title="Not reviewed yet">—</td>`;
+    const cls = d <= 2 ? "age-ok" : d <= 5 ? "age-warn" : "age-old";
+    const label = d === 0 ? "today" : `${d} day${d === 1 ? "" : "s"}`;
+    return `<td class="age ${cls}" data-days="${d}">${label}</td>`;
+  }
+  function renderDev() {
+    const el = $("#dev-panel");
+    if (!DEV) return;
+    el.classList.remove("hidden");
+    el.innerHTML = `<b class="small">Dev: day counter +${devOffset}</b>
+      <button class="chip" data-dev="1">+1 day</button><button class="chip" data-dev="3">+3 days</button>
+      <button class="chip" data-dev="7">+7 days</button><button class="chip" data-dev="0">Reset</button>`;
+  }
+  function setDevOffset(n) {
+    devOffset = Math.max(0, n);
+    try { localStorage.setItem(DEV_KEY, String(devOffset)); } catch (e) { /* ignore */ }
+    renderDev(); drawTable();
+  }
+  $("#dev-panel").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-dev]"); if (!b) return;
+    const n = +b.dataset.dev;
+    setDevOffset(n === 0 ? 0 : devOffset + n);
+  });
+
   function renderCols() {
     const hidden = store.settings.hiddenCols || [];
     $("#browse-cols").innerHTML = `<span class="muted small">Columns:</span>` + BROWSE_COLS.map((c, i) =>
@@ -592,6 +632,7 @@
   });
   function renderBrowse() {
     renderCols();
+    renderDev();
     $("#browse-filters").innerHTML = ["All", ...LEVELS].map((l) => `<button class="chip ${l === browseLevel ? "on" : ""}" data-bl="${esc(l)}">${esc(l)}</button>`).join("")
       + `<button class="chip" data-bl="__due">Due now</button><button class="chip" data-bl="__weak">Struggling</button>`;
     drawTable();
@@ -607,8 +648,8 @@
       const b = strength(w);
       const dots = Array.from({ length: 5 }, (_, i) => `<i class="${i < b ? "on" : ""}"></i>`).join("");
       return `<tr><td>${speakBtn(w.vi)}</td><td class="vi">${esc(w.vi)}</td><td>${esc(w.en)}</td><td class="muted small">${esc(w.level)} · ${esc(w.cat)}</td>
-        <td><span class="dots" title="${b < 0 ? "new" : "box " + b}">${dots}</span></td></tr>`;
-    }).join("") + (rows.length > shown.length ? `<tr><td colspan="5" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
+        <td><span class="dots" title="${b < 0 ? "new" : "box " + b}">${dots}</span></td>${ageCell(w)}</tr>`;
+    }).join("") + (rows.length > shown.length ? `<tr><td colspan="6" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
   }
   $("#browse-filters").addEventListener("click", (e) => {
     const b = e.target.closest("[data-bl]"); if (!b) return;
@@ -676,5 +717,5 @@
     if (!LEVELS.includes(store.settings.level) && store.settings.level !== "All") store.settings.level = LEVELS[0];
     show("home");
   }
-  window.__hocTu = { check, grade, store }; // handy for debugging in the console
+  window.__hocTu = { check, grade, store, daysSince: (vi) => { const w = WORDS.find((x) => x.vi === String(vi).normalize("NFC")); return w ? daysSince(w) : undefined; }, setDevOffset: (n) => DEV ? setDevOffset(n) : "open the app with ?dev first" }; // handy for debugging in the console
 })();
