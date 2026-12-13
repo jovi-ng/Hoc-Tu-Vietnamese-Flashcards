@@ -237,7 +237,7 @@ body.modal-open { overflow: hidden; }
 .note-head h2 { margin: .1rem 0; font-size: 1.8rem; color: var(--green); }
 .note-x { width: 38px; height: 38px; border-radius: 50%; font-size: 1.5rem; line-height: 1; color: var(--muted); flex: none; }
 .note-x:hover { background: var(--bg); color: var(--ink); }
-#note-text { flex: 1; width: 100%; resize: none; padding: 1rem 1.1rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font: inherit; font-size: 1.05rem; line-height: 1.6; outline: none; }
+#note-text { tab-size: 4; flex: 1; width: 100%; resize: none; padding: 1rem 1.1rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font: inherit; font-size: 1.05rem; line-height: 1.6; outline: none; }
 #note-text:focus { border-color: var(--green-2); box-shadow: 0 0 0 3px var(--green-soft); }
 .note-foot { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .confirm-window { position: absolute; z-index: 1; width: min(480px, 92vw); background: var(--paper); border-radius: 18px; padding: 1.4rem 1.5rem; box-shadow: 0 20px 60px rgba(0,0,0,.45); outline: 4px solid rgba(255,255,255,.1); animation: pop .18s ease; }
@@ -258,6 +258,14 @@ body.modal-open { overflow: hidden; }
 .md h1 { font-size: 1.6rem; } .md h2 { font-size: 1.35rem; } .md h3 { font-size: 1.15rem; }
 .md h4 { font-size: 1.02rem; } .md h5 { font-size: .95rem; } .md h6 { font-size: .9rem; color: var(--muted); }
 .md p { margin: 0 0 .7rem; }
+.md ul, .md ol { margin: 0 0 .7rem; padding-left: 1.6rem; }
+.md li { margin: .1rem 0; }
+.md li > ul, .md li > ol { margin: .1rem 0 0; }
+.md ul, .md ul ul, .md ul ul ul { list-style-type: disc; }   /* Obsidian keeps the same dot and numbers at every level */
+.md ol, .md ol ol { list-style-type: decimal; }
+.md li > ul, .md li > ol { border-left: 1px solid var(--line); margin-left: -1rem; padding-left: 2.2rem; } /* indent guide */
+.md li::marker { color: var(--green-2); }
+.md hr { border: 0; border-top: 2px solid var(--line); margin: 1.1rem 0; }
 .md mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 .15em; }
 /* backup banner, data status, small dialog */
 .backup-banner { display: flex; align-items: center; justify-content: space-between; gap: .8rem 1rem; flex-wrap: wrap; margin: -.6rem 0 1.2rem; padding: .7rem 1rem; border-radius: 14px; background: var(--gold-soft); border: 1.5px solid var(--gold); font-size: .9rem; }

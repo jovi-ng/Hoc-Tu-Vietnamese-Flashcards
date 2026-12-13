@@ -756,16 +756,46 @@
       .replace(/\*(?=\S)(.+?)(?<=\S)\*/g, "<em>$1</em>")
       .replace(/(^|[^\p{L}\p{N}_])_(?=\S)(.+?)(?<=\S)_(?![\p{L}\p{N}_])/gu, "$1<em>$2</em>");
   }
+  // Block level, following Obsidian (CommonMark): headings, paragraphs, horizontal rules (---, ***, ___),
+  // bullet lists (- * +) and numbered lists (1. or 1)), nested by indenting with a tab or spaces.
+  // As in Obsidian, "---" or "===" right under a line of text turns that text into a heading; leave a blank line for a divider.
+  const LIST_RE = /^([ \t]*)([-*+]|(\d{1,9})([.)]))[ \t]+(.*)$/;
+  const HR_RE = /^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$/;
+  const indentWidth = (ws) => ws.replace(/\t/g, "    ").length;
   function renderMarkdown(src) {
-    const out = []; let para = [];
-    const flush = () => { if (para.length) { out.push(`<p>${para.join("<br>")}</p>`); para = []; } };
+    const out = [];
+    let para = [];                                        // lines of the current paragraph
+    const lists = [];                                     // open lists, outermost first: { indent, tag }
+    let gap = false;                                      // a blank line was seen inside a list
+    const flushPara = () => { if (para.length) { out.push(`<p>${para.join("<br>")}</p>`); para = []; } };
+    const closeLists = (above = -1) => { while (lists.length && lists[lists.length - 1].indent > above) out.push(`</li></${lists.pop().tag}>`); };
     src.split(/\r?\n/).forEach((line) => {
-      const h = line.match(/^(#{1,6})\s+(.*)$/);           // "#tag" without a space stays plain text, as in Obsidian
-      if (h) { flush(); const n = h[1].length; out.push(`<h${n}>${mdInline(h[2])}</h${n}>`); return; }
-      if (!line.trim()) { flush(); return; }
+      if (!line.trim()) { flushPara(); if (lists.length) gap = true; return; }
+      const setext = para.length && line.match(/^ {0,3}(=+|-+)[ \t]*$/);
+      if (setext) { const n = setext[1][0] === "=" ? 1 : 2; out.push(`<h${n}>${para.join(" ")}</h${n}>`); para = []; return; }
+      if (HR_RE.test(line)) { flushPara(); closeLists(); gap = false; out.push("<hr>"); return; }
+      const h = line.match(/^ {0,3}(#{1,6})[ \t]+(.*)$/);  // "#tag" without a space stays plain text, as in Obsidian
+      if (h) { flushPara(); closeLists(); gap = false; const n = h[1].length; out.push(`<h${n}>${mdInline(h[2].replace(/[ \t]+#+[ \t]*$/, ""))}</h${n}>`); return; }
+      const item = line.match(LIST_RE);
+      if (item) {
+        flushPara(); gap = false;
+        const ind = indentWidth(item[1]), tag = item[3] ? "ol" : "ul";
+        closeLists(ind);                                  // finish any deeper lists
+        let top = lists[lists.length - 1];
+        if (top && top.indent === ind && top.tag !== tag) { out.push(`</li></${lists.pop().tag}>`); top = lists[lists.length - 1]; }
+        if (top && top.indent === ind) out.push("</li>"); // next item in the same list
+        else {                                            // a new list, nested inside the open item if there is one
+          const start = item[3] && +item[3] !== 1 ? ` start="${+item[3]}"` : "";
+          out.push(`<${tag}${start}>`); lists.push({ indent: ind, tag });
+        }
+        out.push(`<li>${mdInline(item[5])}`);
+        return;
+      }
+      if (lists.length && (!gap || /^[ \t]/.test(line))) { out.push(`<br>${mdInline(line.trim())}`); gap = false; return; } // continues the item
+      closeLists(); gap = false;
       para.push(mdInline(line));
     });
-    flush();
+    flushPara(); closeLists();
     return out.join("");
   }
 
@@ -839,6 +869,40 @@
     }
     t.dispatchEvent(new Event("input", { bubbles: true }));
   }
+  // List editing like Obsidian: Enter continues a list (or ends it on an empty item), Tab / Shift+Tab indent list lines.
+  const lineAt = (v, pos) => { const s = v.lastIndexOf("\n", pos - 1) + 1; let e = v.indexOf("\n", pos); if (e < 0) e = v.length; return [s, e]; };
+  const listItem = (line) => (HR_RE.test(line) ? null : line.match(LIST_RE));
+  function continueList(t) {
+    const v = t.value, a = t.selectionStart;
+    if (a !== t.selectionEnd) return false;
+    const [s, e] = lineAt(v, a), m = listItem(v.slice(s, e));
+    if (!m || a < e - m[5].length) return false;          // only when the cursor is in the item's text
+    if (!m[5].trim()) {                                   // empty item: step out one level, or end the list
+      if (m[1]) { const cut = m[1].match(/^(\t| {1,4})/)[1].length; t.setRangeText("", s, s + cut, "end"); t.setSelectionRange(a - cut, a - cut); }
+      else t.setRangeText("", s, e, "end");
+    } else {
+      const marker = m[3] ? `${+m[3] + 1}${m[4]}` : m[2];
+      t.setRangeText(`\n${m[1]}${marker} `, a, a, "end");
+    }
+    t.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  }
+  function indentList(t, outdent) {
+    const v = t.value, a = t.selectionStart, b = t.selectionEnd;
+    const s = lineAt(v, a)[0], e = lineAt(v, b > a && v[b - 1] === "\n" ? b - 1 : b)[1];
+    const lines = v.slice(s, e).split("\n");
+    if (!listItem(lines[0])) return false;               // Tab behaves normally outside lists
+    let da = 0, db = 0;
+    const next = lines.map((l, i) => {
+      if (!outdent) { if (i === 0) da = 1; db += 1; return "\t" + l; }
+      const m = l.match(/^(\t| {1,4})/); if (!m) return l;
+      if (i === 0) da = -m[1].length; db -= m[1].length; return l.slice(m[1].length);
+    });
+    t.setRangeText(next.join("\n"), s, e, "end");
+    t.setSelectionRange(Math.max(s, a + da), Math.max(s, b + db));
+    t.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+  }
   $("#browse-table").addEventListener("click", (e) => {
     const b = e.target.closest("[data-note]"); if (!b) return;
     const w = BY_ID.get(b.dataset.note); if (w) openNote(w, b);
@@ -869,6 +933,10 @@
       if (k === "b" && !e.shiftKey) { e.preventDefault(); return wrapSelection("**"); }
       if (k === "i" && !e.shiftKey) { e.preventDefault(); return wrapSelection("*"); }
       if (k === "h" && e.shiftKey) { e.preventDefault(); return wrapSelection("=="); }
+    }
+    if (!notePreview && e.target.id === "note-text" && !e.altKey && !e.isComposing) {
+      if (e.key === "Enter" && !mod && !e.shiftKey && continueList(e.target)) { e.preventDefault(); return; }
+      if (e.key === "Tab" && !mod && indentList(e.target, e.shiftKey)) { e.preventDefault(); return; }
     }
     if (e.key === "Tab") trapTab(e, $(".note-window"));
   });
