@@ -617,18 +617,72 @@
     setDevOffset(n === 0 ? 0 : devOffset + n);
   });
 
+  // ---------- range filters (Strength, Last review) ----------
+  // Typed as "3" (exactly 3), "1-2" (1 to 2) or "6+" (6 or more). Strength counts the dots shown (0–5).
+  const COL_FILTERS = {
+    4: { label: "dots", hint: "e.g. 2-4", value: (w) => Math.max(0, Math.min(5, strength(w))) },
+    5: { label: "days", hint: "e.g. 1-2", value: (w) => daysSince(w) }, // never-reviewed words have no value
+  };
+  const colFilter = {}; // column index -> { open, text }
+  function parseRange(text) {
+    const t = text.replace(/\s+/g, "");
+    if (!t) return null;                                   // empty: no filter
+    let m;
+    if ((m = t.match(/^(\d+)$/))) return [+m[1], +m[1]];
+    if ((m = t.match(/^(\d+)[-–](\d+)$/))) return [Math.min(+m[1], +m[2]), Math.max(+m[1], +m[2])];
+    if ((m = t.match(/^(\d+)\+$/))) return [+m[1], Infinity];
+    return false;                                          // not understood
+  }
+  function activeFilters() {
+    return Object.keys(colFilter).map((i) => [COL_FILTERS[i], parseRange(colFilter[i].text)]).filter(([, r]) => r);
+  }
+
   function renderCols() {
     const hidden = store.settings.hiddenCols || [];
-    $("#browse-cols").innerHTML = `<span class="muted small">Columns:</span>` + BROWSE_COLS.map((c, i) =>
-      `<button class="chip ${hidden.includes(i) ? "" : "on"}" data-col="${i}" aria-pressed="${!hidden.includes(i)}">${esc(c)}</button>`).join("");
+    $("#browse-cols").innerHTML = `<span class="muted small">Columns:</span>` + BROWSE_COLS.map((c, i) => {
+      const chip = `<button class="chip ${hidden.includes(i) ? "" : "on"}" data-col="${i}" aria-pressed="${!hidden.includes(i)}">${esc(c)}</button>`;
+      const f = COL_FILTERS[i];
+      if (!f) return chip;
+      const st = colFilter[i] || { open: false, text: "" };
+      const bad = parseRange(st.text) === false;
+      // The chip and its "+" share one pill, so it's clear which column the filter belongs to.
+      return `<span class="col-group ${st.open ? "open" : ""}" data-fgroup="${i}"><span class="col-pill ${hidden.includes(i) ? "" : "on"}">${chip}`
+        + `<button class="col-plus" data-fcol="${i}" aria-expanded="${st.open}" title="${st.open ? "Clear filter" : "Filter " + esc(c)}" aria-label="Filter ${esc(c)}">+</button></span>`
+        + `<span class="col-filter"><input type="text" inputmode="numeric" data-fin="${i}" class="${bad ? "bad" : ""}" maxlength="9" `
+        + `placeholder="${f.hint}" value="${esc(st.text)}" aria-label="${esc(c)} range in ${f.label}" ${st.open ? "" : 'tabindex="-1"'} /><em>${f.label}</em></span></span>`;
+    }).join("");
     const t = $("#browse-table");
     BROWSE_COLS.forEach((_, i) => t.classList.toggle("hide-c" + (i + 1), hidden.includes(i)));
   }
+  function toggleFilter(i, open) {
+    const st = colFilter[i] = colFilter[i] || { open: false, text: "" };
+    st.open = open;
+    if (!open) st.text = "";                               // closing the bubble clears its filter
+    const g = $(`[data-fgroup="${i}"]`), inp = $("input", g), plus = $(".col-plus", g);
+    g.classList.toggle("open", open);
+    plus.setAttribute("aria-expanded", open);
+    plus.title = open ? "Clear filter" : "Filter " + BROWSE_COLS[i];
+    inp.tabIndex = open ? 0 : -1;
+    if (open) setTimeout(() => inp.focus(), 180); else { inp.value = ""; inp.classList.remove("bad"); }
+    drawTable();
+  }
   $("#browse-cols").addEventListener("click", (e) => {
+    const plus = e.target.closest("[data-fcol]");
+    if (plus) { const i = +plus.dataset.fcol; return toggleFilter(i, !(colFilter[i] && colFilter[i].open)); }
     const b = e.target.closest("[data-col]"); if (!b) return;
     const i = +b.dataset.col, hidden = store.settings.hiddenCols || [];
     store.settings.hiddenCols = hidden.includes(i) ? hidden.filter((x) => x !== i) : [...hidden, i];
     save(); renderCols();
+  });
+  $("#browse-cols").addEventListener("input", (e) => {
+    const inp = e.target.closest("[data-fin]"); if (!inp) return;
+    colFilter[+inp.dataset.fin].text = inp.value;
+    inp.classList.toggle("bad", parseRange(inp.value) === false);
+    drawTable();
+  });
+  $("#browse-cols").addEventListener("keydown", (e) => {
+    const inp = e.target.closest("[data-fin]");
+    if (inp && e.key === "Escape") { toggleFilter(+inp.dataset.fin, false); $(`[data-fcol="${inp.dataset.fin}"]`).focus(); }
   });
   function renderBrowse() {
     renderCols();
@@ -642,7 +696,9 @@
     let rows = WORDS.filter((w) => browseLevel === "All" || w.level === browseLevel
       || (browseLevel === "__due" && isDue(w)) || (browseLevel === "__weak" && P(w.id) && P(w.id).wrong > P(w.id).right / 2));
     if (q) rows = rows.filter((w) => stripAll(w.vi.toLowerCase()).includes(q) || w.en.toLowerCase().includes(q) || w.cat.toLowerCase().includes(q));
-    $("#browse-count").textContent = `${rows.length} word${rows.length === 1 ? "" : "s"}`;
+    const filters = activeFilters();
+    filters.forEach(([f, [lo, hi]]) => { rows = rows.filter((w) => { const v = f.value(w); return v !== null && v >= lo && v <= hi; }); });
+    $("#browse-count").textContent = `${rows.length} word${rows.length === 1 ? "" : "s"}${filters.length ? " (filtered)" : ""}`;
     const shown = rows.slice(0, 600);
     $("#browse-table tbody").innerHTML = shown.map((w) => {
       const b = strength(w);

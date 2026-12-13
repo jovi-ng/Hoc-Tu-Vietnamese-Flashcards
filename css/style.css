@@ -192,6 +192,26 @@ td .speak { width: 32px; height: 32px; font-size: .95rem; }
 #browse-filters { margin: .6rem 0; }
 .col-toggles { align-items: center; margin: 0 0 .6rem; }
 .col-toggles .chip { padding: .25rem .65rem; font-size: .8rem; }
+/* "+" next to a column chip stretches open into a range box */
+.col-group { display: inline-flex; align-items: center; gap: .25rem; }
+.col-pill { display: inline-flex; align-items: center; gap: .1rem; padding-right: 3px; border-radius: 999px; border: 1.5px solid var(--line); background: var(--paper); transition: .12s; }
+.col-pill.on { background: var(--green); border-color: var(--green); }
+.col-pill .chip { border: 0; background: transparent; padding-right: .35rem; }
+.col-pill .chip:hover { color: var(--ink); }
+.col-pill.on .chip { color: #fff; }
+.col-plus { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line); background: var(--paper); color: var(--muted); font-weight: 700; font-size: .85rem; line-height: 1; display: inline-grid; place-items: center; transition: transform .25s ease, background .15s, color .15s, border-color .15s; }
+.col-plus:hover { border-color: var(--green-2); color: var(--green); }
+.col-pill.on .col-plus { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.55); color: #fff; }
+.col-pill.on .col-plus:hover { background: rgba(255,255,255,.3); }
+.col-group.open .col-plus { transform: rotate(45deg); }
+.col-group.open .col-pill.on .col-plus { background: #fff; border-color: #fff; color: var(--green); }
+.col-group.open .col-pill:not(.on) .col-plus { background: var(--green-soft); border-color: var(--green-2); color: var(--green); }
+.col-filter { display: inline-flex; align-items: center; gap: .3rem; max-width: 0; opacity: 0; overflow: hidden; transform: scaleX(.2); transform-origin: left center; transition: max-width .3s cubic-bezier(.2,.9,.3,1.25), opacity .2s, transform .3s cubic-bezier(.2,.9,.3,1.25); }
+.col-group.open .col-filter { max-width: 150px; opacity: 1; transform: scaleX(1); }
+.col-filter input { width: 78px; padding: .2rem .6rem; border: 1.5px solid var(--green-2); border-radius: 999px; background: var(--paper); font-size: .8rem; outline: none; }
+.col-filter input:focus { box-shadow: 0 0 0 3px var(--green-soft); }
+.col-filter input.bad { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+.col-filter em { font-style: normal; font-size: .75rem; color: var(--muted); padding-right: .2rem; }
 #browse-table.hide-c1 tr > :nth-child(1):not([colspan]),
 #browse-table.hide-c2 tr > :nth-child(2):not([colspan]),
 #browse-table.hide-c3 tr > :nth-child(3):not([colspan]),
