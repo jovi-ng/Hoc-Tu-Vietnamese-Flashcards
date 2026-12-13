@@ -237,36 +237,31 @@ body.modal-open { overflow: hidden; }
 .note-head h2 { margin: .1rem 0; font-size: 1.8rem; color: var(--green); }
 .note-x { width: 38px; height: 38px; border-radius: 50%; font-size: 1.5rem; line-height: 1; color: var(--muted); flex: none; }
 .note-x:hover { background: var(--bg); color: var(--ink); }
-#note-text { tab-size: 4; flex: 1; width: 100%; resize: none; padding: 1rem 1.1rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font: inherit; font-size: 1.05rem; line-height: 1.6; outline: none; }
+#note-text { position: relative; flex: 1; overflow: auto; padding: 1rem 1.2rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font-size: 1.05rem; line-height: 1.6; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; cursor: text; }
 #note-text:focus { border-color: var(--green-2); box-shadow: 0 0 0 3px var(--green-soft); }
+#note-text.empty::before { content: attr(data-placeholder); position: absolute; left: 1.2rem; right: 1.2rem; top: 1rem; color: var(--muted); opacity: .75; pointer-events: none; }
 .note-foot { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .confirm-window { position: absolute; z-index: 1; width: min(480px, 92vw); background: var(--paper); border-radius: 18px; padding: 1.4rem 1.5rem; box-shadow: 0 20px 60px rgba(0,0,0,.45); outline: 4px solid rgba(255,255,255,.1); animation: pop .18s ease; }
 .confirm-window h3 { margin: 0 0 .3rem; }
 .confirm-window p { margin: 0 0 1rem; }
 .confirm-window.hidden { display: none; }
 /* note editor: Edit / Preview switch and rendered Markdown */
-.hidden-el { display: none !important; }
-.note-tabs { display: flex; align-items: center; gap: .35rem; flex-wrap: wrap; margin-bottom: -.4rem; }
-.note-tabs button { padding: .3rem .85rem; border-radius: 999px; font-size: .85rem; font-weight: 600; color: var(--muted); border: 1.5px solid var(--line); background: var(--paper); }
-.note-tabs button.on { background: var(--green); border-color: var(--green); color: #fff; }
-.md-hint { margin-left: auto; }
+/* live Markdown editor: every line looks finished except the one being edited, which shows its markers */
+.md-hint { margin: 0 0 -.4rem; }
 .md-hint code, .data-status code { font-size: .78rem; background: var(--bg); border-radius: 5px; padding: .05rem .3rem; }
-.note-preview { flex: 1; overflow: auto; padding: 1rem 1.2rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font-size: 1.05rem; line-height: 1.6; outline: none; }
-.note-preview:focus-visible { border-color: var(--green-2); box-shadow: 0 0 0 3px var(--green-soft); }
-.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 1rem 0 .4rem; line-height: 1.25; color: var(--ink); }
-.md > :first-child { margin-top: 0; }
-.md h1 { font-size: 1.6rem; } .md h2 { font-size: 1.35rem; } .md h3 { font-size: 1.15rem; }
-.md h4 { font-size: 1.02rem; } .md h5 { font-size: .95rem; } .md h6 { font-size: .9rem; color: var(--muted); }
-.md p { margin: 0 0 .7rem; }
-.md ul, .md ol { margin: 0 0 .7rem; padding-left: 1.6rem; }
-.md li { margin: .1rem 0; }
-.md li > ul, .md li > ol { margin: .1rem 0 0; }
-.md ul, .md ul ul, .md ul ul ul { list-style-type: disc; }   /* Obsidian keeps the same dot and numbers at every level */
-.md ol, .md ol ol { list-style-type: decimal; }
-.md li > ul, .md li > ol { border-left: 1px solid var(--line); margin-left: -1rem; padding-left: 2.2rem; } /* indent guide */
-.md li::marker { color: var(--green-2); }
-.md hr { border: 0; border-top: 2px solid var(--line); margin: 1.1rem 0; }
-.md mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 .15em; }
+.live .ln { min-height: 1.6em; }
+.live .mk { color: var(--muted); opacity: .55; font-weight: 400; font-style: normal; }
+.live .ln:not(.active) .mk:not(.keep) { display: none; }
+.live .h { font-weight: 700; line-height: 1.3; color: var(--ink); }
+.live .h1 { font-size: 1.6rem; padding-top: .35rem; } .live .h2 { font-size: 1.35rem; padding-top: .3rem; } .live .h3 { font-size: 1.15rem; padding-top: .2rem; }
+.live .h4 { font-size: 1.02rem; } .live .h5 { font-size: .95rem; } .live .h6 { font-size: .9rem; color: var(--muted); }
+.live .setext .mk { font-size: .85rem; }
+.live mark { background: #fde68a; color: inherit; border-radius: 3px; padding: 0 .1em; }
+.live .num { color: var(--green-2); }
+.live .ln:not(.active) .bul { font-size: 0; }             /* "- " turns into a dot when you're not on that line */
+.live .ln:not(.active) .bul::before { content: "•"; font-size: 1.05rem; color: var(--green-2); display: inline-block; width: 1.1em; }
+.live .bul { color: var(--green-2); }
+.live .hr:not(.active) { height: 1.6em; background: linear-gradient(var(--line), var(--line)) center / 100% 2px no-repeat; }
 /* backup banner, data status, small dialog */
 .backup-banner { display: flex; align-items: center; justify-content: space-between; gap: .8rem 1rem; flex-wrap: wrap; margin: -.6rem 0 1.2rem; padding: .7rem 1rem; border-radius: 14px; background: var(--gold-soft); border: 1.5px solid var(--gold); font-size: .9rem; }
 .backup-banner.hidden { display: none; }

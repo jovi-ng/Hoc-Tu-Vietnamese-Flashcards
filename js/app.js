@@ -742,62 +742,199 @@
   $("#search").addEventListener("input", drawTable);
 
   // ---------- notes ----------
-  // The user's own notes per word: store.notes[id] = { text, updated }. Text uses Obsidian-style Markdown.
+  // The user's own notes per word: store.notes[id] = { text, updated }. Text is Obsidian-style Markdown.
   const noteText = (id) => (store.notes[id] && store.notes[id].text) || "";
   const noteCount = () => Object.keys(store.notes).filter((id) => store.notes[id].text).length;
+  const NOTE_MAX = 5000;
 
-  // Tiny Markdown renderer: headings (# … ######), **bold** / __bold__, *italic* / _italic_, ==highlight==.
-  // Everything is escaped first, so only these tags can ever reach the page.
-  function mdInline(s) {
-    return esc(s)
-      .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[^\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu, "$1<strong>$2</strong>")
-      .replace(/==(?=\S)(.+?)(?<=\S)==/g, "<mark>$1</mark>")
-      .replace(/\*(?=\S)(.+?)(?<=\S)\*/g, "<em>$1</em>")
-      .replace(/(^|[^\p{L}\p{N}_])_(?=\S)(.+?)(?<=\S)_(?![\p{L}\p{N}_])/gu, "$1<em>$2</em>");
-  }
-  // Block level, following Obsidian (CommonMark): headings, paragraphs, horizontal rules (---, ***, ___),
-  // bullet lists (- * +) and numbered lists (1. or 1)), nested by indenting with a tab or spaces.
-  // As in Obsidian, "---" or "===" right under a line of text turns that text into a heading; leave a blank line for a divider.
+  // ----- Markdown, styled as you type (like Obsidian's Live Preview) -----
+  // The editor's text is always exactly the Markdown source. Each line is a <div>; markers such as ** or #
+  // sit in <span class="mk"> and are only shown on the line(s) being edited.
   const LIST_RE = /^([ \t]*)([-*+]|(\d{1,9})([.)]))[ \t]+(.*)$/;
+  const LIST_PARTS = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)(.*)$/;
   const HR_RE = /^ {0,3}([-*_])([ \t]*\1){2,}[ \t]*$/;
-  const indentWidth = (ws) => ws.replace(/\t/g, "    ").length;
-  function renderMarkdown(src) {
-    const out = [];
-    let para = [];                                        // lines of the current paragraph
-    const lists = [];                                     // open lists, outermost first: { indent, tag }
-    let gap = false;                                      // a blank line was seen inside a list
-    const flushPara = () => { if (para.length) { out.push(`<p>${para.join("<br>")}</p>`); para = []; } };
-    const closeLists = (above = -1) => { while (lists.length && lists[lists.length - 1].indent > above) out.push(`</li></${lists.pop().tag}>`); };
-    src.split(/\r?\n/).forEach((line) => {
-      if (!line.trim()) { flushPara(); if (lists.length) gap = true; return; }
-      const setext = para.length && line.match(/^ {0,3}(=+|-+)[ \t]*$/);
-      if (setext) { const n = setext[1][0] === "=" ? 1 : 2; out.push(`<h${n}>${para.join(" ")}</h${n}>`); para = []; return; }
-      if (HR_RE.test(line)) { flushPara(); closeLists(); gap = false; out.push("<hr>"); return; }
-      const h = line.match(/^ {0,3}(#{1,6})[ \t]+(.*)$/);  // "#tag" without a space stays plain text, as in Obsidian
-      if (h) { flushPara(); closeLists(); gap = false; const n = h[1].length; out.push(`<h${n}>${mdInline(h[2].replace(/[ \t]+#+[ \t]*$/, ""))}</h${n}>`); return; }
-      const item = line.match(LIST_RE);
-      if (item) {
-        flushPara(); gap = false;
-        const ind = indentWidth(item[1]), tag = item[3] ? "ol" : "ul";
-        closeLists(ind);                                  // finish any deeper lists
-        let top = lists[lists.length - 1];
-        if (top && top.indent === ind && top.tag !== tag) { out.push(`</li></${lists.pop().tag}>`); top = lists[lists.length - 1]; }
-        if (top && top.indent === ind) out.push("</li>"); // next item in the same list
-        else {                                            // a new list, nested inside the open item if there is one
-          const start = item[3] && +item[3] !== 1 ? ` start="${+item[3]}"` : "";
-          out.push(`<${tag}${start}>`); lists.push({ indent: ind, tag });
-        }
-        out.push(`<li>${mdInline(item[5])}`);
+  const HEAD_RE = /^( {0,3}#{1,6}[ \t]+)(.*)$/;     // "#tag" without a space stays plain text, as in Obsidian
+
+  // Inline: **bold** / __bold__, *italic* / _italic_, ==highlight==. Placeholders keep markers out of later
+  // patterns; everything is escaped before the few tags we add, so typed HTML is shown as text.
+  function mdInline(s) {
+    const marks = [];
+    const M = (x) => "" + (marks.push(x) - 1) + "";
+    const T = (x) => "" + x + "";
+    const t = s
+      .replace(/\*\*(?=\S)(.+?)(?<=\S)\*\*/g, (_, a) => M("**") + T("b") + a + T("/b") + M("**"))
+      .replace(/(^|[^\p{L}\p{N}_])__(?=\S)(.+?)(?<=\S)__(?![\p{L}\p{N}_])/gu, (_, p, a) => p + M("__") + T("b") + a + T("/b") + M("__"))
+      .replace(/==(?=\S)(.+?)(?<=\S)==/g, (_, a) => M("==") + T("h") + a + T("/h") + M("=="))
+      .replace(/\*(?=\S)(.+?)(?<=\S)\*/g, (_, a) => M("*") + T("i") + a + T("/i") + M("*"))
+      .replace(/(^|[^\p{L}\p{N}_])_(?=\S)(.+?)(?<=\S)_(?![\p{L}\p{N}_])/gu, (_, p, a) => p + M("_") + T("i") + a + T("/i") + M("_"));
+    const TAG = { b: "strong", i: "em", h: "mark" };
+    return esc(t)
+      .replace(/(\d+)/g, (_, i) => `<span class="mk">${esc(marks[i])}</span>`)
+      .replace(/(\/?)(\w)/g, (_, c, n) => `<${c}${TAG[n]}>`);
+  }
+  // What each line is, using its neighbours (a "---" or "===" under text makes that text a heading).
+  function classifyLines(lines) {
+    const kind = lines.map(() => ({ type: "p" }));
+    lines.forEach((line, i) => {
+      const k = kind[i];
+      if (!line.trim()) { k.type = "blank"; return; }
+      const under = i > 0 && kind[i - 1].type === "p" && line.match(/^ {0,3}(=+|-+)[ \t]*$/);
+      if (under) {
+        k.type = "setext";
+        for (let j = i - 1; j >= 0 && kind[j].type === "p"; j--) kind[j] = { type: "h", level: under[1][0] === "=" ? 1 : 2, setext: true };
         return;
       }
-      if (lists.length && (!gap || /^[ \t]/.test(line))) { out.push(`<br>${mdInline(line.trim())}`); gap = false; return; } // continues the item
-      closeLists(); gap = false;
-      para.push(mdInline(line));
+      if (HR_RE.test(line)) { k.type = "hr"; return; }
+      const h = line.match(HEAD_RE);
+      if (h) { kind[i] = { type: "h", level: h[1].trim().length, m: h }; return; }
+      const li = line.match(LIST_PARTS);
+      if (li) kind[i] = { type: "li", m: li, ordered: /\d/.test(li[2]) };
     });
-    flushPara(); closeLists();
-    return out.join("");
+    return kind;
   }
+  function renderLine(line, k) {
+    let cls = "ln", html;
+    if (k.type === "h") { cls += ` h h${k.level}`; html = k.setext ? mdInline(line) : `<span class="mk">${esc(k.m[1])}</span>${mdInline(k.m[2])}`; }
+    else if (k.type === "hr") { cls += " hr"; html = `<span class="mk">${esc(line)}</span>`; }
+    else if (k.type === "setext") { cls += " setext"; html = `<span class="mk keep">${esc(line)}</span>`; }
+    else if (k.type === "li") {
+      const [, ind, mark, gap, rest] = k.m;
+      cls += " li";
+      html = `<span class="ind">${esc(ind)}</span><span class="${k.ordered ? "num" : "bul"}">${esc(mark + gap)}</span>${mdInline(rest)}`;
+    } else html = mdInline(line);
+    return `<div class="${cls}">${html || "<br>"}</div>`;
+  }
+
+  // ----- the live editor -----
+  const ed = (() => {
+    const root = $("#note-text");
+    let composing = false, hist = [], hi = -1, lastKind = "", lastT = 0;
+
+    // Read the text back out of the DOM (also copes with whatever the browser produced mid-edit).
+    function readLines(nodes) {
+      const lines = []; let open = false;
+      nodes.forEach((n) => {
+        if (n.nodeType === 1 && n.tagName === "DIV") { lines.push(n.textContent); open = false; }
+        else if (n.nodeType === 1 && n.tagName === "BR") { if (!open) lines.push(""); open = false; }
+        else { if (!open) { lines.push(""); open = true; } lines[lines.length - 1] += n.textContent; }
+      });
+      return lines;
+    }
+    const clean = (s) => s.replace(/ /g, " ").replace(/​/g, "");
+    const getText = () => clean(readLines([...root.childNodes]).join("\n"));
+    function offsetOf(node, off) {
+      const r = document.createRange();
+      r.selectNodeContents(root);
+      try { r.setEnd(node, off); } catch (e) { return 0; }
+      return clean(readLines([...r.cloneContents().childNodes]).join("\n")).length;
+    }
+    function getSel() {
+      const sel = window.getSelection();
+      if (!sel.rangeCount || !root.contains(sel.anchorNode)) { const n = getText().length; return [n, n]; }
+      const a = offsetOf(sel.anchorNode, sel.anchorOffset), b = offsetOf(sel.focusNode, sel.focusOffset);
+      return [Math.min(a, b), Math.max(a, b)];
+    }
+    function pointAt(offset) {
+      const divs = root.children;
+      let left = offset;
+      for (let i = 0; i < divs.length; i++) {
+        const len = divs[i].textContent.length;
+        if (left <= len || i === divs.length - 1) {
+          const w = document.createTreeWalker(divs[i], NodeFilter.SHOW_TEXT);
+          let n, last = null;
+          while ((n = w.nextNode())) { last = n; if (left <= n.length) return [n, left]; left -= n.length; }
+          return last ? [last, last.length] : [divs[i], 0];
+        }
+        left -= len + 1;
+      }
+      return [root, 0];
+    }
+    function setSel(a, b) {
+      const sel = window.getSelection(), [an, ao] = pointAt(a), [bn, bo] = pointAt(b);
+      sel.setBaseAndExtent(an, ao, bn, bo);
+      markActive();
+    }
+    function render(text) {
+      const lines = text.split("\n"), kind = classifyLines(lines);
+      root.innerHTML = lines.map((l, i) => renderLine(l, kind[i])).join("");
+      root.classList.toggle("empty", !text);
+    }
+    // Lines touched by the selection show their Markdown markers; all others look finished.
+    function markActive() {
+      const divs = [...root.children];
+      let first = -1, last = -1;
+      if (document.activeElement === root) {
+        const sel = window.getSelection();
+        if (sel.rangeCount && root.contains(sel.anchorNode)) {
+          const [a, b] = getSel(), text = getText();
+          first = text.slice(0, a).split("\n").length - 1;
+          last = text.slice(0, b).split("\n").length - 1;
+        }
+      }
+      divs.forEach((d, i) => d.classList.toggle("active", i >= first && i <= last));
+    }
+    function record(kind) {
+      const [s, e] = getSel(), st = { text: getText(), s, e }, now = Date.now();
+      if (hi >= 0 && hist[hi].text === st.text) { hist[hi] = st; return; }
+      if (kind === "type" && lastKind === "type" && now - lastT < 1000 && hi > 0) hist[hi] = st;
+      else { hist = hist.slice(0, hi + 1); hist.push(st); if (hist.length > 300) hist.shift(); hi = hist.length - 1; }
+      lastKind = kind; lastT = now;
+    }
+    function restore(st) { render(st.text); setSel(st.s, st.e); changed(); lastKind = ""; }
+    // After the browser edits the DOM: re-read the text, rebuild the lines, put the cursor back.
+    function normalise(kind) {
+      const [s, e] = getSel();
+      let text = getText();
+      if (text.length > NOTE_MAX) { if (hi >= 0) restore(hist[hi]); return; }
+      render(text); setSel(s, e);
+      record(kind); changed();
+    }
+    const changed = () => root.dispatchEvent(new CustomEvent("notechange"));
+
+    // A textarea-like interface, so the list/format helpers work on this editor too.
+    const api = {
+      root,
+      get value() { return getText(); },
+      set value(v) { render(v); hist = []; hi = -1; lastKind = ""; record("load"); },
+      get selectionStart() { return getSel()[0]; },
+      get selectionEnd() { return getSel()[1]; },
+      setSelectionRange(a, b) { setSel(a, b); },
+      setRangeText(rep, s, e, mode) {
+        const t = getText(), next = t.slice(0, s) + rep + t.slice(e);
+        if (next.length > NOTE_MAX) return;
+        render(next);
+        if (mode === "select") setSel(s, s + rep.length); else setSel(s + rep.length, s + rep.length);
+      },
+      dispatchEvent() { record("cmd"); changed(); },  // helpers call this after editing
+      focus() { root.focus(); },
+      undo() { if (hi > 0) restore(hist[--hi]); },
+      redo() { if (hi < hist.length - 1) restore(hist[++hi]); },
+      insert(text) { const [s, e] = getSel(); api.setRangeText(text, s, e, "end"); api.dispatchEvent(); },
+      markActive,
+    };
+
+    root.addEventListener("compositionstart", () => { composing = true; });
+    root.addEventListener("compositionend", () => { composing = false; normalise("type"); });
+    root.addEventListener("input", (e) => { if (!composing && !e.isComposing) normalise(/^delete/.test(e.inputType || "") ? "del" : "type"); });
+    root.addEventListener("beforeinput", (e) => {
+      const t = e.inputType || "";
+      if (t === "historyUndo") { e.preventDefault(); api.undo(); }
+      else if (t === "historyRedo") { e.preventDefault(); api.redo(); }
+      else if (t.startsWith("format") || t === "insertFromDrop" || t === "insertParagraph" || t === "insertLineBreak") {
+        e.preventDefault();
+        if (t === "insertParagraph" || t === "insertLineBreak") api.insert("\n");
+      }
+    });
+    // Plain text only on paste / copy / cut, so the stored note stays pure Markdown.
+    root.addEventListener("paste", (e) => { e.preventDefault(); api.insert(clean((e.clipboardData.getData("text/plain") || "").replace(/\r\n?/g, "\n"))); });
+    root.addEventListener("copy", (e) => { const [s, x] = getSel(); if (s === x) return; e.preventDefault(); e.clipboardData.setData("text/plain", getText().slice(s, x)); });
+    root.addEventListener("cut", (e) => { const [s, x] = getSel(); if (s === x) return; e.preventDefault(); e.clipboardData.setData("text/plain", getText().slice(s, x)); api.setRangeText("", s, x, "end"); api.dispatchEvent(); });
+    root.addEventListener("dragstart", (e) => e.preventDefault());
+    document.addEventListener("selectionchange", () => { if (!$("#note-overlay").classList.contains("hidden")) markActive(); });
+    root.addEventListener("blur", () => [...root.children].forEach((d) => d.classList.remove("active"))); // not editing: show it finished
+    root.addEventListener("focus", markActive);
+    return api;
+  })();
 
   const PENCIL = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`;
   function noteCell(w) {
@@ -806,27 +943,18 @@
       : `<span class="note-mark" title="No note yet">—</span>`;
     return `<td class="note-cell">${mark}<button class="note-edit" data-note="${esc(w.id)}" title="${n ? "Edit note" : "Add a note"}" aria-label="${n ? "Edit" : "Add"} note for ${esc(w.vi)}">${PENCIL}</button></td>`;
   }
-  let noteWord = null, noteOpener = null, notePreview = false;
-  const noteDirty = () => noteWord && $("#note-text").value !== noteText(noteWord.id);
-  function setNoteMode(preview) {
-    notePreview = preview;
-    $("#note-preview").innerHTML = preview ? (renderMarkdown($("#note-text").value) || `<p class="muted">Nothing to preview yet.</p>`) : "";
-    $("#note-text").classList.toggle("hidden-el", preview);
-    $("#note-preview").classList.toggle("hidden-el", !preview);
-    $$("[data-nmode]").forEach((b) => { const on = (b.dataset.nmode === "preview") === preview; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
-    (preview ? $("#note-preview") : $("#note-text")).focus();
-  }
+  let noteWord = null, noteOpener = null;
+  const noteDirty = () => noteWord && ed.value !== noteText(noteWord.id);
   function openNote(w, opener) {
     noteWord = w; noteOpener = opener;
     $("#note-title").textContent = w.vi;
     $("#note-en").textContent = w.en;
-    $("#note-text").value = noteText(w.id);
-    $("#note-status").textContent = noteText(w.id) ? "" : "No note yet";
     $("#note-confirm").classList.add("hidden");
     $("#note-overlay").classList.remove("hidden");
     document.body.classList.add("modal-open");
-    setNoteMode(false);
-    setTimeout(() => { const t = $("#note-text"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); }, 30);
+    ed.value = noteText(w.id);
+    $("#note-status").textContent = noteText(w.id) ? "" : "No note yet";
+    setTimeout(() => { ed.focus(); const n = ed.value.length; ed.setSelectionRange(n, n); }, 30);
   }
   function closeNote() {
     $("#note-overlay").classList.add("hidden");
@@ -837,7 +965,7 @@
     if (noteOpener && document.contains(noteOpener)) noteOpener.focus();
   }
   function saveNote() {
-    const id = noteWord.id, text = $("#note-text").value.trim(), had = !!noteText(id);
+    const id = noteWord.id, text = ed.value.trim(), had = !!noteText(id);
     // An empty note removes it. A deleted note keeps an empty entry with its time, so merging an older backup can't bring it back.
     if (text) store.notes[id] = { text, updated: Date.now() };
     else if (had) store.notes[id] = { text: "", updated: Date.now() };
@@ -858,16 +986,15 @@
   }
   // Obsidian-style shortcuts: wrap the selection in a marker, or unwrap it if it's already wrapped.
   function wrapSelection(mark) {
-    const t = $("#note-text"), v = t.value;
-    let a = t.selectionStart, b = t.selectionEnd;
-    const m = mark.length;
+    const t = ed, v = t.value;
+    const a = t.selectionStart, b = t.selectionEnd, m = mark.length;
     if (v.slice(a - m, a) === mark && v.slice(b, b + m) === mark) {
       t.setRangeText(v.slice(a, b), a - m, b + m, "select");
     } else {
       t.setRangeText(mark + v.slice(a, b) + mark, a, b, "select");
       t.setSelectionRange(a + m, b + m);
     }
-    t.dispatchEvent(new Event("input", { bubbles: true }));
+    t.dispatchEvent();
   }
   // List editing like Obsidian: Enter continues a list (or ends it on an empty item), Tab / Shift+Tab indent list lines.
   const lineAt = (v, pos) => { const s = v.lastIndexOf("\n", pos - 1) + 1; let e = v.indexOf("\n", pos); if (e < 0) e = v.length; return [s, e]; };
@@ -884,7 +1011,7 @@
       const marker = m[3] ? `${+m[3] + 1}${m[4]}` : m[2];
       t.setRangeText(`\n${m[1]}${marker} `, a, a, "end");
     }
-    t.dispatchEvent(new Event("input", { bubbles: true }));
+    t.dispatchEvent();
     return true;
   }
   function indentList(t, outdent) {
@@ -900,17 +1027,16 @@
     });
     t.setRangeText(next.join("\n"), s, e, "end");
     t.setSelectionRange(Math.max(s, a + da), Math.max(s, b + db));
-    t.dispatchEvent(new Event("input", { bubbles: true }));
+    t.dispatchEvent();
     return true;
   }
   $("#browse-table").addEventListener("click", (e) => {
     const b = e.target.closest("[data-note]"); if (!b) return;
     const w = BY_ID.get(b.dataset.note); if (w) openNote(w, b);
   });
-  $("#note-text").addEventListener("input", () => {
+  ed.root.addEventListener("notechange", () => {
     $("#note-status").textContent = noteDirty() ? "Unsaved changes" : "";
   });
-  $$("[data-nmode]").forEach((b) => { b.onclick = () => setNoteMode(b.dataset.nmode === "preview"); });
   $("#note-overlay").addEventListener("mousedown", (e) => {
     if (e.target !== e.currentTarget) return;           // only clicks on the dark backdrop itself
     if (!$("#note-confirm").classList.contains("hidden")) return;
@@ -921,28 +1047,28 @@
   $("#note-save").onclick = saveNote;
   $("#confirm-save").onclick = saveNote;
   $("#confirm-discard").onclick = closeNote;
-  $("#confirm-back").onclick = () => { $("#note-confirm").classList.add("hidden"); $("#note-overlay").classList.remove("confirming"); (notePreview ? $("#note-preview") : $("#note-text")).focus(); };
+  $("#confirm-back").onclick = () => { $("#note-confirm").classList.add("hidden"); $("#note-overlay").classList.remove("confirming"); ed.focus(); };
   $("#note-overlay").addEventListener("keydown", (e) => {
     const confirming = !$("#note-confirm").classList.contains("hidden");
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     if (e.key === "Escape") { e.preventDefault(); if (confirming) $("#confirm-back").click(); else requestClose(); return; }
     if (confirming) { if (e.key === "Tab") trapTab(e, $("#note-confirm")); return; }
     if (mod && e.key === "Enter") { e.preventDefault(); saveNote(); return; }
-    if (mod && k === "e") { e.preventDefault(); setNoteMode(!notePreview); return; }
-    if (mod && !notePreview && e.target.id === "note-text") {
-      if (k === "b" && !e.shiftKey) { e.preventDefault(); return wrapSelection("**"); }
-      if (k === "i" && !e.shiftKey) { e.preventDefault(); return wrapSelection("*"); }
-      if (k === "h" && e.shiftKey) { e.preventDefault(); return wrapSelection("=="); }
-    }
-    if (!notePreview && e.target.id === "note-text" && !e.altKey && !e.isComposing) {
-      if (e.key === "Enter" && !mod && !e.shiftKey && continueList(e.target)) { e.preventDefault(); return; }
-      if (e.key === "Tab" && !mod && indentList(e.target, e.shiftKey)) { e.preventDefault(); return; }
+    if (e.target === ed.root && !e.altKey && !e.isComposing) {
+      if (mod && k === "z") { e.preventDefault(); return e.shiftKey ? ed.redo() : ed.undo(); }
+      if (mod && k === "y") { e.preventDefault(); return ed.redo(); }
+      if (mod && k === "b" && !e.shiftKey) { e.preventDefault(); return wrapSelection("**"); }
+      if (mod && k === "i" && !e.shiftKey) { e.preventDefault(); return wrapSelection("*"); }
+      if (mod && k === "h" && e.shiftKey) { e.preventDefault(); return wrapSelection("=="); }
+      if (mod && k === "u") { e.preventDefault(); return; }          // no underline in Markdown
+      if (e.key === "Enter" && !mod) { e.preventDefault(); if (e.shiftKey || !continueList(ed)) ed.insert("\n"); return; }
+      if (e.key === "Tab" && !mod && indentList(ed, e.shiftKey)) { e.preventDefault(); return; }
     }
     if (e.key === "Tab") trapTab(e, $(".note-window"));
   });
   // Keep keyboard focus inside an open window.
   function trapTab(e, box) {
-    const f = $$("button, textarea, [tabindex='0']", box).filter((el) => el.offsetParent !== null && !el.disabled);
+    const f = $$("button, textarea, [tabindex='0'], [contenteditable='true']", box).filter((el) => el.offsetParent !== null && !el.disabled);
     if (!f.length) return;
     const first = f[0], last = f[f.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
