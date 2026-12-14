@@ -90,28 +90,7 @@
         </div>
       </div>
 
-      <div class="modes">
-        <button class="mode" data-mode="flash">
-          <span class="mode-ico">🃏</span><b>Flashcards</b>
-          <span>Flip, then rate how well you knew it. Spaced repetition decides when you see it again.</span>
-        </button>
-        <button class="mode" data-mode="choice">
-          <span class="mode-ico">🎯</span><b>Multiple choice</b>
-          <span>Pick the right meaning from four. Distractors come from the same topic.</span>
-        </button>
-        <button class="mode" data-mode="type">
-          <span class="mode-ico">⌨️</span><b>Type it</b>
-          <span>Type the answer. Tones count — a toneless match is flagged as “check your tones”.</span>
-        </button>
-        <button class="mode" data-mode="tone">
-          <span class="mode-ico">🎵</span><b>Tone hunter</b>
-          <span>Same letters, different tones. Find the correctly-marked spelling.</span>
-        </button>
-        <button class="mode" data-mode="match">
-          <span class="mode-ico">🧩</span><b>Match pairs</b>
-          <span>Race the clock to pair six Vietnamese words with their English meanings.</span>
-        </button>
-      </div>
+      <div class="modes" id="modes"></div><!-- built from GAMES in js/app.js -->
     </section>
 
     <!-- PLAY -->
@@ -120,6 +99,7 @@
         <button class="ghost" id="quit">✕ End</button>
         <div class="progress"><div id="progress-bar"></div></div>
         <div class="score" id="score">0 / 0</div>
+        <button class="ghost hidden" id="undo" title="Undo your last answer (Z). It won't count either way.">↶ Undo</button>
       </div>
       <div id="stage"></div>
       <p class="hint" id="key-hint"></p>
@@ -227,6 +207,7 @@
 
   <script src="data/audio.js"></script>
   <script src="js/tones.js"></script>
+  <script src="js/srs.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

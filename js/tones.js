@@ -104,5 +104,8 @@
     return a.pos < 0 ? syl : matchCase(syl, withTone(a, t));
   }
 
-  window.Tones = { stripTones, stripAll, toneVariants, applyTone, shuffle };
+  // Tone of one syllable: 0 ngang, 1 huyền, 2 sắc, 3 hỏi, 4 ngã, 5 nặng.
+  function toneOf(syl) { return analyse(syl).tone; }
+
+  window.Tones = { stripTones, stripAll, toneVariants, applyTone, toneOf, shuffle };
 })();

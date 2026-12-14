@@ -7,7 +7,7 @@ Static web app (plain HTML/CSS/JS, no framework, no build step) plus a Python up
 - `vocab/Vietnamese_Vocabulary.xlsx`: source of truth for all words. Each sheet is a level (`1 · Basic`). Column A = Vietnamese, B = English. A row with only column A filled starts a topic (`Family (32)`).
 - `update.py` + `tools/` (`config.py`, `vocab.py`, `audio.py`): rebuild `data/words.js` from the sheet and record audio for new words with VieNeu-TTS.
 - `config.json`: user settings (spreadsheet path, voice, audio on/off).
-- `index.html`, `css/style.css`, `js/tones.js` (tone-mark helpers), `js/app.js` (all game logic).
+- `index.html`, `css/style.css`, `js/tones.js` (tone-mark helpers), `js/srs.js` (word strength maths, no DOM), `js/app.js` (games, UI, storage).
 - Generated, **never hand-edit**: `data/words.js`, `data/audio.js`, `audio/`.
 - `dev-notes/`: the developer's personal Obsidian vault (feature notes, test harness). Git-ignored; never commit it.
 
@@ -33,12 +33,12 @@ The game must also work when `index.html` is opened directly (`file://`).
 
 ## Stored data
 localStorage key `hoc-tu-v1`, written by `save()` (which returns `false` when storage is full and shows a red banner):
-- `progress[id] = { box, due, seen, right, wrong, last }`, `history["YYYY-MM-DD"] = count`
+- `progress[id] = { s, box, due, seen, right, wrong, last, lapsed? }`, `history["YYYY-MM-DD"] = count`. `s` = stability in days (source of truth); `box` (0–7) is derived from it with `SRS.boxFor`. Old entries without `s` are migrated by `migrateStability()`.
 - `notes[id] = { text, updated }`. `text: ""` marks a deleted note and must be kept so merges don't bring it back. `normaliseNotes()` migrates old plain-string notes.
 - `meta = { lastBackup, since, snoozeUntil }` for backup reminders. Call `touch()` after any change the user would want backed up.
 - `settings` (including `hiddenCols` for the Word list).
 
-Backups (Progress → Your data) use `{ app: "hoc-tu", format: 2, exportedAt, progress, history, notes, settings }`. If the shape changes, bump `BACKUP_FORMAT` and keep `readBackup()` able to read older files. Merge is "newest wins": per word by `last`, per note by `updated`, per day by the higher count.
+Backups (Progress → Your data) use `{ app: "hoc-tu", format: 3, exportedAt, progress, history, notes, settings }` (format 3 added `s`/`lapsed`; format 2 still imports). If the shape changes, bump `BACKUP_FORMAT` and keep `readBackup()` able to read older files. Merge is "newest wins": per word by `last`, per note by `updated`, per day by the higher count.
 
 `http://localhost:8000` and `file://` are different origins with separate storage. Backups are the only way to move data between them.
 
@@ -47,7 +47,17 @@ Backups (Progress → Your data) use `{ app: "hoc-tu", format: 2, exportedAt, pr
 - Range filters (`+` in the Strength / Last review chips) are configured in `COL_FILTERS` and parsed by `parseRange()` (`3`, `1-2`, `6+`).
 - The note editor (`const ed`) is a home-made live Markdown editor on a `contenteditable` div. Each line is a `<div class="ln">` whose `textContent` must equal that source line exactly. Markers sit in `<span class="mk">` and show only on `.active` lines. Don't re-render during IME composition (Vietnamese Telex/VNI). It has its own undo stack.
 
+## Strength and games
+Strength is a forgetting-curve model (stability `s`, recall `R = 1/(1 + t/9s)`, due when `t = s`). Full reasoning and equations: `dev-notes/Reference/Strength and spaced repetition.md`; game registry: `dev-notes/Features/Game framework.md`.
+- **The model never knows game names.** Games declare a task kind (`spot` recognition, `reveal` self-rated recall, `build` assemble from pieces, `produce` type/say from nothing) and report a credit `c` from 0 to 1. Dots and classes (unconfident < 7 days ≤ confident < 30 days ≤ mastered) depend only on `s`.
+- **Adding a game:** add an entry to `GAMES` in `app.js` (`name, icon, blurb, kind, skill, render` or `start`, optional `onKey`, `filterCards`). The mode card is generated. Report each answer with `record(w, { c, options?, answerLang?, prompt? })`, never by writing `progress` directly. Use the shared scorers: `check()` for typed text, `ok ? 1 : 0` with `options` for choices, `SRS.CONFIG.ratingCredit[q]` for ratings. Guard answer handlers with `tooSoon()`. Nothing in `srs.js` should need to change.
+- **New kind of evidence?** Add it to `SRS.CONFIG.kinds` (weight, ceiling, first) rather than special-casing a game. Keep `adjust` for small per-game tweaks (clamped 0.8–1.2).
+- **Changing the point system:** edit numbers in `SRS.CONFIG` (`js/srs.js`) only. Then run `dev-notes/test-harness/s.html?step=unit` (update the expected values there) and re-run the simulation numbers in the dev note. Changing `intervals`, `confidentAt` or `masteredAt` moves everyone's dots and classes, but needs no data migration because they're derived from `s`. Changing the *stored shape* of `progress` needs a migration in `app.js`, a `readBackup()` update and a `BACKUP_FORMAT` bump.
+- **Type it near misses** are scored in `check()` with `TEXT_CREDIT` (hỏi/ngã swap, typo, tones, accents). Credit ≥ `SRS.CONFIG.passCredit` (0.5) counts as right; lower credit is a partial miss with a smaller loss.
+- **Undo** (`Z`) restores the snapshot `grade()` returns; keep `grade()` the only writer of `progress` during play so undo stays correct.
+
 ## Testing changes
+- Strength/game changes: run `dev-notes/test-harness/s.html` steps `unit`, `play`, `undo`, `browse`, `stats`, `backup`. It POSTs its PASS/FAIL log to `/log`, and `dev-notes/test-harness/logserver.py` saves it to a file, so you get text instead of screenshots (see `dev-notes/Reference/Testing.md`).
 - After JS/CSS edits: open the game, try every mode (Flashcards, Multiple choice, Type it, Tone hunter, Match pairs), the Word list and Progress pages, and check the browser console for errors.
 - Open the app with `?dev` to get buttons that push the Word list "Last review" counter forward (display only; offset stored in `hoc-tu-dev-offset`).
 - For notes, also check: typing, Enter/Tab in lists, undo, paste, saving, the "Save your changes?" prompt, and typing with a Vietnamese input method.

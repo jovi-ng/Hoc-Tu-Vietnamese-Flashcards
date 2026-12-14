@@ -88,7 +88,8 @@ main { max-width: 980px; margin: 0 auto; padding: 1.8rem 1.25rem 4rem; }
 .mode:hover { border-color: var(--green); transform: translateY(-3px); }
 .mode-ico { font-size: 1.6rem; }
 .mode b { font-size: 1.05rem; }
-.mode span:last-child { font-size: .83rem; color: var(--muted); line-height: 1.4; }
+.mode > span:not(.mode-ico) { font-size: .83rem; color: var(--muted); line-height: 1.4; }
+.mode .kind { margin-top: auto; align-self: flex-start; font-style: normal; font-size: .7rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--green-2); background: var(--green-soft); padding: .1rem .45rem; border-radius: 999px; }
 
 /* buttons */
 .primary, .secondary, .ghost, .danger { padding: .7rem 1.3rem; border-radius: 12px; font-weight: 700; transition: .12s; }
@@ -147,6 +148,8 @@ td .speak { width: 32px; height: 32px; font-size: .95rem; }
 .fb { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; padding: .9rem 1.1rem; border-radius: 14px; animation: fade .2s; }
 .fb.ok { background: var(--green-soft); }
 .fb.bad { background: var(--red-soft); }
+.fb.skip { background: var(--line); }
+.fb.skip > b { color: var(--muted); }
 .fb > b { font-size: 1.05rem; }
 .fb.ok > b { color: var(--green); }
 .fb.bad > b { color: var(--red); }
@@ -289,6 +292,8 @@ tr:hover td { background: #fbf8f0; }
 .dots { display: inline-flex; gap: 3px; }
 .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
 .dots i.on { background: var(--green-2); }
+.dots.unconfident i.on { background: var(--gold); }
+.dots.mastered i.on { background: var(--green); }
 
 /* stats */
 .stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: .6rem; margin-top: 1rem; }
@@ -297,6 +302,7 @@ tr:hover td { background: #fbf8f0; }
 .stack { display: flex; height: 14px; background: var(--line); border-radius: 999px; overflow: hidden; }
 .stack i { display: block; height: 100%; }
 .stack i.m, .legend i.m { background: var(--green); }
+.stack i.c, .legend i.c { background: var(--green-2); opacity: .55; }
 .stack i.l, .legend i.l { background: var(--gold); }
 .legend { display: flex; gap: 1rem; font-size: .8rem; color: var(--muted); }
 .legend span { display: flex; align-items: center; gap: .3rem; }

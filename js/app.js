@@ -2,13 +2,13 @@
    Plain JavaScript, no build step. Data comes from data/words.js (window.WORDS). */
 (function () {
   "use strict";
-  const { stripTones, stripAll, toneVariants, applyTone, shuffle } = window.Tones;
+  const { stripTones, stripAll, toneVariants, applyTone, toneOf, shuffle } = window.Tones;
+  const SRS = window.SRS; // strength model, js/srs.js
   const WORDS = window.WORDS || [];
   const BY_ID = new Map(WORDS.map((w) => [w.id, w]));
   const LEVELS = [...new Set(WORDS.map((w) => w.level))];
   const DAY = 86400000;
-  const INTERVALS = [0, 1, 3, 7, 14, 30, 60, 120]; // days per Leitner box
-  const MASTERED_BOX = 5;
+  const MAX_BOX = SRS.CONFIG.intervals.length - 1; // dots shown in the Word list (0–7)
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -20,7 +20,7 @@
     let s = {};
     try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* storage unavailable */ }
     return {
-      progress: s.progress || {},          // id -> {box, due, seen, right, wrong, last}
+      progress: s.progress || {},          // id -> {s, box, due, seen, right, wrong, last, lapsed?} (see js/srs.js)
       history: s.history || {},            // yyyy-mm-dd -> reviews
       notes: normaliseNotes(s.notes, Date.now()), // id -> { text, updated }; text "" marks a deleted note (for merging)
       meta: Object.assign({ lastBackup: 0, since: 0, snoozeUntil: 0 }, s.meta || {}), // backup reminders
@@ -47,6 +47,12 @@
     store.progress = moved;
     try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
   })();
+  // Progress from before the stability model only had a Leitner box: give it a stability (due dates are kept).
+  (function migrateStability() {
+    let n = 0;
+    Object.values(store.progress).forEach((p) => { if (p && !(p.s > 0)) { p.s = SRS.sFromBox(p.box); p.box = SRS.boxFor(p.s); n++; } });
+    if (n) try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
+  })();
   // Returns false when the browser refuses to save (usually storage full); a warning banner then stays up.
   let saveFailed = false;
   function save() {
@@ -65,30 +71,26 @@
   const P = (id) => store.progress[id];
 
   // ---------- spaced repetition ----------
-  // q: 0 = again, 1 = hard, 2 = good, 3 = easy
-  function grade(id, q) {
-    const p = store.progress[id] || { box: 0, due: 0, seen: 0, right: 0, wrong: 0 };
-    const now = Date.now();
-    p.seen++;
-    if (q === 0) { p.box = 0; p.wrong++; p.due = now + 10 * 60000; }
-    else {
-      p.right++;
-      if (q === 1) p.box = Math.max(1, p.box);
-      if (q === 2) p.box = Math.min(INTERVALS.length - 1, p.box + 1);
-      if (q === 3) p.box = Math.min(INTERVALS.length - 1, p.box + 2);
-      const days = INTERVALS[p.box] * (q === 1 ? 0.5 : 1);
-      p.due = now + Math.max(days, 0.5) * DAY;
-    }
-    p.last = now;
-    store.progress[id] = p;
+  // o = { kind, c, options?, answerLang?, prompt?, adjust? } (see SRS.update in js/srs.js).
+  // Returns an undo snapshot so a misclick can be taken back.
+  function grade(id, o) {
+    const prev = store.progress[id], d = today();
+    const r = SRS.update(prev, o);
+    store.progress[id] = r.p;
     touch();
-    const d = today();
     store.history[d] = (store.history[d] || 0) + 1;
+    save();
+    return { id, prev, day: d, ok: r.ok };
+  }
+  function ungrade(u) {
+    if (u.prev) store.progress[u.id] = u.prev; else delete store.progress[u.id];
+    if (store.history[u.day] > 1) store.history[u.day]--; else delete store.history[u.day];
     save();
   }
   const isNew = (w) => !P(w.id);
   const isDue = (w) => P(w.id) && P(w.id).due <= Date.now();
-  const strength = (w) => (P(w.id) ? P(w.id).box : -1);
+  const strength = (w) => { const p = P(w.id); return !p ? -1 : p.s > 0 ? SRS.boxFor(p.s) : p.box; }; // dots: always derived from s
+  const classOf = (w) => SRS.classOf(P(w.id));
 
   function streak() {
     let n = 0;
@@ -120,7 +122,7 @@
     let out;
     if (pool === "new") out = words.filter(isNew);
     else if (pool === "review") out = shuffle(words.filter((w) => !isNew(w)));
-    else if (pool === "weak") out = words.filter((w) => !isNew(w)).sort((a, b) => (P(a.id).box - P(b.id).box) || (P(b.id).wrong - P(a.id).wrong));
+    else if (pool === "weak") out = words.filter((w) => !isNew(w)).sort((a, b) => (SRS.recallNow(P(a.id)) - SRS.recallNow(P(b.id))) || (P(b.id).wrong - P(a.id).wrong));
     else if (pool === "all") out = shuffle(words.slice());
     else {
       const due = words.filter(isDue).sort((a, b) => P(a.id).due - P(b.id).due);
@@ -152,21 +154,33 @@
       d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
     return d[m][n];
   }
-  // returns {ok, note}
+  // Score a typed answer. Returns { ok, c, note }: c is the credit from 0 to 1 (see TEXT_CREDIT), ok = c ≥ pass mark.
+  const TEXT_CREDIT = { exact: 1, hoiNga: 0.75, typo: 0.6, toneBase: 0.2, toneSpread: 0.2, accents: 0.15 };
   function check(input, w, answerLang) {
     const x = norm(input);
-    if (!x) return { ok: false, note: "" };
+    const res = (c, note) => ({ ok: c >= SRS.CONFIG.passCredit, c, note: note || "" });
+    if (!x) return res(0);
     if (answerLang === "en") {
       const alts = englishAlts(w.en);
-      if (alts.includes(x) || alts.includes(x.replace(/^(to|a|an|the)\s+/, ""))) return { ok: true, note: "" };
-      if (x.length > 4 && alts.some((a) => lev(a, x) <= 1)) return { ok: true, note: "Close enough — watch the spelling." };
-      return { ok: false, note: "" };
+      if (alts.includes(x) || alts.includes(x.replace(/^(to|a|an|the)\s+/, ""))) return res(TEXT_CREDIT.exact);
+      if (x.length > 4 && alts.some((a) => lev(a, x) <= 1)) return res(TEXT_CREDIT.typo, "Close enough — watch the spelling.");
+      return res(0);
     }
-    const alts = vietAlts(w.vi);
-    if (alts.includes(x)) return { ok: true, note: "" };
-    if (alts.some((a) => stripTones(a) === stripTones(x))) return { ok: false, tone: true, note: "Right letters — check your tones." };
-    if (alts.some((a) => stripAll(a) === stripAll(x))) return { ok: false, tone: true, note: "Right letters — check your accents and tones." };
-    return { ok: false, note: "" };
+    let best = res(0);
+    const keep = (r) => { if (r.c > best.c) best = r; };
+    for (const a of vietAlts(w.vi)) {
+      if (a === x) return res(TEXT_CREDIT.exact);
+      if (stripTones(a) === stripTones(x)) {
+        // Same letters, some tones wrong. Compare syllable by syllable.
+        const as = a.split(" "), xs = x.split(" ");
+        const wrong = as.map((sy, i) => [toneOf(sy), toneOf(xs[i] || "")]).filter(([t1, t2]) => t1 !== t2);
+        if (wrong.every(([t1, t2]) => (t1 === 3 && t2 === 4) || (t1 === 4 && t2 === 3)))
+          keep(res(TEXT_CREDIT.hoiNga, "Watch the hỏi/ngã spelling (they sound the same in the South)."));
+        else keep(res(TEXT_CREDIT.toneBase + TEXT_CREDIT.toneSpread * (1 - wrong.length / as.length), "Right letters — check your tones."));
+      } else if (stripAll(a) === stripAll(x)) keep(res(TEXT_CREDIT.accents, "Right letters — check your accents and tones."));
+      else if (x.length > 4 && lev(a, x) <= 1) keep(res(TEXT_CREDIT.typo, "Close enough — watch the spelling."));
+    }
+    return best;
   }
 
   // ---------- audio ----------
@@ -285,7 +299,6 @@
     $(sel).addEventListener("change", (e) => { store.settings[k] = e.target.value; save(); }));
   $("#opt-audio").addEventListener("change", (e) => { store.settings.audio = e.target.checked; save(); });
   $("#opt-voice").addEventListener("change", (e) => { store.settings.voice = e.target.value; save(); speak(Object.keys(RECORDED)[0] || "xin chào"); });
-  $$(".mode").forEach((b) => b.addEventListener("click", () => startSession(b.dataset.mode)));
 
   // ---------- session ----------
   let session = null;
@@ -300,19 +313,22 @@
         toast("Nothing due here — practising a random mix instead.");
       } else return toast("No words match those settings.");
     }
-    if (mode === "tone") {
-      cards = cards.filter((w) => toneVariants(w.vi, 3).length >= 3);
-      if (cards.length < 1) return toast("These words don't have enough tone variations — try other topics.");
+    const g = GAMES[mode];
+    if (g.filterCards) {
+      cards = cards.filter(g.filterCards);
+      if (cards.length < 1) return toast(g.noCards || "None of these words work in this game — try other topics.");
     }
-    session = { mode, cards, queue: cards.slice(), i: 0, right: 0, done: 0, missed: new Map(), start: Date.now(), total: cards.length, locked: false };
+    session = { mode, cards, queue: cards.slice(), i: 0, right: 0, done: 0, missed: new Map(), start: Date.now(), total: cards.length, locked: false, undo: null };
     show("play");
-    if (mode === "match") return matchRound();
+    showUndo(false);
+    if (g.start) return g.start();
     next();
   }
   function endSession(showResults = true) {
     if (!session) return;
     if (session.timer) clearInterval(session.timer);
     const s = session; session = null;
+    showUndo(false);
     if (!showResults) return;
     const secs = Math.round((Date.now() - s.start) / 1000);
     const acc = s.done ? Math.round((s.right / s.done) * 100) : 0;
@@ -331,7 +347,7 @@
     $("#streak span").textContent = streak();
   }
   $("#quit").onclick = () => endSession(true);
-  const modeName = (m) => ({ flash: "Flashcards", choice: "Multiple choice", type: "Type it", tone: "Tone hunter", match: "Match pairs" }[m]);
+  const modeName = (m) => GAMES[m].name;
 
   function updateTop() {
     const s = session;
@@ -342,18 +358,46 @@
     const d = store.settings.direction;
     return d === "mix" ? (Math.random() < 0.5 ? "vi-en" : "en-vi") : d;
   }
-  function record(w, ok, q) {
-    session.done++;
-    if (ok) session.right++; else session.missed.set(w.id, w);
-    grade(w.id, q != null ? q : ok ? 2 : 0);
+  // Every game reports an answer here: o = { c (credit 0–1), options?, answerLang?, prompt? }.
+  // The game's task kind comes from GAMES; the strength maths is in js/srs.js. Returns whether it counts as right.
+  function record(w, o) {
+    const s = session, g = GAMES[s.mode];
+    const wasMissed = s.missed.has(w.id);
+    const u = grade(w.id, Object.assign({ kind: g.kind, adjust: g.adjust }, o));
+    s.done++;
+    if (u.ok) s.right++; else s.missed.set(w.id, w);
+    s.undo = Object.assign(u, { w, wasMissed, requeued: false });
+    showUndo(true);
+    return u.ok;
   }
+  // Undo the last answer (a misclick): strength goes back to what it was and the card counts as skipped.
+  function showUndo(on) { $("#undo").classList.toggle("hidden", !on); }
+  function undoLast() {
+    const s = session, u = s && s.undo;
+    if (!u) return;
+    ungrade(u);
+    s.done--;
+    if (u.ok) s.right--; else if (!u.wasMissed) s.missed.delete(u.w.id);
+    if (u.requeued) { const k = s.queue.indexOf(u.w); if (k >= 0) s.queue.splice(k, 1); s.i++; }
+    s.undo = null; showUndo(false); updateTop();
+    const fb = $("#fb .fb");
+    if (fb && s.w === u.w) {
+      fb.className = "fb skip";
+      fb.querySelector("b").textContent = "Skipped — strength unchanged";
+      const note = fb.querySelector("b + span"); if (note) note.remove();
+    } else toast(`Undone: “${u.w.vi}” is back to how it was.`);
+  }
+  $("#undo").onclick = undoLast;
+  // Misclick guard: ignore answers in the first moment after a card (or a flipped card) appears.
+  const MISCLICK_MS = 250;
+  const tooSoon = () => !session || Date.now() - (session.shownAt || 0) < MISCLICK_MS;
   function next() {
     const s = session;
     if (!s) return;
     if (!s.queue.length) return endSession(true);
-    s.w = s.queue.shift(); s.dir = dirFor(); s.locked = false; s.answered = false;
+    s.w = s.queue.shift(); s.dir = dirFor(); s.locked = false; s.answered = false; s.shownAt = Date.now();
     updateTop();
-    ({ flash: renderFlash, choice: renderChoice, type: renderType, tone: renderTone }[s.mode])();
+    GAMES[s.mode].render();
     if (store.settings.audio && (s.dir === "vi-en" || s.mode === "tone") && s.mode !== "tone") speak(s.w.vi);
   }
   const tag = (w) => `<div class="card-tag">${esc(w.level)} · ${esc(w.cat)}</div>`;
@@ -382,15 +426,16 @@
     const f = $("#flip"); if (!f) return;
     f.classList.toggle("flipped");
     if (f.classList.contains("flipped")) {
+      session.shownAt = Date.now();
       $("#rate").classList.remove("hidden");
       if (store.settings.audio && session.dir === "en-vi") speak(session.w.vi);
     }
   }
   function rateFlash(q) {
-    if (!$("#flip").classList.contains("flipped") || session.locked) return;
+    if (!$("#flip").classList.contains("flipped") || session.locked || tooSoon()) return;
     session.locked = true;
-    record(session.w, q > 0, q);
-    if (q === 0) session.queue.splice(Math.min(3, session.queue.length), 0, session.w); // see it again soon
+    const ok = record(session.w, { c: SRS.CONFIG.ratingCredit[q], answerLang: session.dir === "vi-en" ? "en" : "vi" });
+    if (!ok) { session.queue.splice(Math.min(3, session.queue.length), 0, session.w); session.undo.requeued = true; } // see it again soon
     else session.i++;
     next();
   }
@@ -424,16 +469,17 @@
   }
   function answerChoice(i) {
     const s = session;
-    if (s.answered) return;
+    if (s.answered || tooSoon()) return;
     s.answered = true;
-    const ok = s.opts[i].id === s.w.id || s.opts[i][s.dir === "vi-en" ? "en" : "vi"] === s.w[s.dir === "vi-en" ? "en" : "vi"];
+    const field = s.dir === "vi-en" ? "en" : "vi";
+    const ok = s.opts[i].id === s.w.id || s.opts[i][field] === s.w[field];
     $$(".opt").forEach((b, j) => {
       if (s.opts[j].id === s.w.id) b.classList.add("right");
       else if (j === i) b.classList.add("wrong");
       b.disabled = true;
     });
-    record(s.w, ok); s.i++; updateTop();
-    feedback(ok, ok ? "" : "", s.mode === "tone");
+    record(s.w, { c: ok ? 1 : 0, options: s.opts.length, answerLang: field }); s.i++; updateTop();
+    feedback(ok, "", false);
   }
   function feedback(ok, note, isTone) {
     const s = session, w = s.w;
@@ -471,7 +517,7 @@
       if (!r.ok && !inp.value.trim()) return;
       submitType(r);
     };
-    $("#giveup").onclick = () => { if (!session.answered) submitType({ ok: false, note: "" }); };
+    $("#giveup").onclick = () => { if (!session.answered) submitType({ ok: false, c: 0, note: "" }); };
     if (ansLang === "vi") bindAccentBar(inp);
     $("#key-hint").textContent = ansLang === "vi" ? "Enter: check / next · Tone buttons change the last word you typed" : "Enter: check / next";
   }
@@ -480,7 +526,7 @@
     s.answered = true;
     $("#answer").readOnly = true;
     $("#answer").classList.add(r.ok ? "right" : "wrong");
-    record(s.w, r.ok, r.ok ? (r.note ? 1 : 2) : 0); s.i++; updateTop();
+    record(s.w, { c: r.c, answerLang: s.dir === "vi-en" ? "en" : "vi" }); s.i++; updateTop();
     feedback(r.ok, r.note);
     $("#giveup").remove();
   }
@@ -530,14 +576,14 @@
   }
   function answerTone(i) {
     const s = session;
-    if (s.answered) return;
+    if (s.answered || tooSoon()) return;
     s.answered = true;
     const ok = s.opts[i].id === s.w.id;
     $$(".opt").forEach((b, j) => {
       if (s.opts[j].id === s.w.id) b.classList.add("right"); else if (j === i) b.classList.add("wrong");
       b.disabled = true;
     });
-    record(s.w, ok); s.i++; updateTop();
+    record(s.w, { c: ok ? 1 : 0, options: s.opts.length, answerLang: "vi" }); s.i++; updateTop();
     feedback(ok, "", true);
   }
 
@@ -549,7 +595,7 @@
     const round = s.queue.splice(0, 6);
     if (round.length < 2) { s.queue = []; return endSession(true); }
     s.round = round; s.matched = 0; s.pick = null; s.errors = new Set();
-    s.roundStart = Date.now();
+    s.roundStart = s.shownAt = Date.now();
     const left = shuffle(round.slice()), right = shuffle(round.slice());
     $("#stage").innerHTML = `
       <div class="match-head"><span class="muted">Match each pair</span><span class="timer" id="timer">0.0s</span></div>
@@ -565,6 +611,7 @@
   }
   function pickTile(b) {
     const s = session;
+    if (tooSoon()) return;
     if (b.dataset.side === "vi") speak(BY_ID.get(b.dataset.id).vi);
     if (!s.pick) { s.pick = b; b.classList.add("sel"); return; }
     if (s.pick === b) { b.classList.remove("sel"); s.pick = null; return; }
@@ -573,9 +620,9 @@
     const w = BY_ID.get(a.dataset.id);
     if (a.dataset.id === b.dataset.id) {
       [a, b].forEach((x) => { x.classList.add("done"); x.disabled = true; });
+      const left = s.round.length - s.matched;     // pairs still open, this one included: the last pair is a free pick
       s.matched++; s.i++;
-      const ok = !s.errors.has(w.id);
-      record(w, ok, ok ? 2 : 0); updateTop();
+      record(w, { c: s.errors.has(w.id) ? 0 : 1, options: left }); updateTop();
       if (s.matched === s.round.length) setTimeout(matchRound, 600);
     } else {
       [a, b].forEach((x) => { x.classList.add("shake"); setTimeout(() => x.classList.remove("shake"), 400); });
@@ -583,21 +630,49 @@
     }
   }
 
+  // ---------- games ----------
+  // Each game declares what kind of evidence its answers give (a task kind from SRS.CONFIG.kinds).
+  // The strength model only sees the kind and the credit, never the game, so new games need no new maths.
+  // To add a game: see "Adding a game" in CLAUDE.md.
+  function keyFlash(e) {
+    if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!$("#flip").classList.contains("flipped")) flipCard(); else rateFlash(2); }
+    if (["1", "2", "3", "4"].includes(e.key)) rateFlash(+e.key - 1);
+  }
+  const keyOptions = (answer) => (e) => {
+    if (["1", "2", "3", "4"].includes(e.key) && !session.answered) answer(+e.key - 1);
+    else if (e.key === "Enter" && session.answered) { e.preventDefault(); next(); }
+  };
+  function keyType(e) { if (e.key === "Enter" && session.answered) { e.preventDefault(); next(); } }
+  const GAMES = {
+    flash: { name: "Flashcards", icon: "🃏", kind: "reveal", skill: "meaning", render: renderFlash, onKey: keyFlash,
+      blurb: "Flip, then rate how well you knew it. Spaced repetition decides when you see it again." },
+    choice: { name: "Multiple choice", icon: "🎯", kind: "spot", skill: "meaning", render: renderChoice, onKey: keyOptions(answerChoice),
+      blurb: "Pick the right meaning from four. Distractors come from the same topic." },
+    type: { name: "Type it", icon: "⌨️", kind: "produce", skill: "meaning", render: renderType, onKey: keyType,
+      blurb: "Type the answer. Tones count — a toneless match is flagged as “check your tones”." },
+    tone: { name: "Tone hunter", icon: "🎵", kind: "spot", skill: "tone", render: renderTone, onKey: keyOptions(answerTone),
+      filterCards: (w) => toneVariants(w.vi, 3).length >= 3, noCards: "These words don't have enough tone variations — try other topics.",
+      blurb: "Same letters, different tones. Find the correctly-marked spelling." },
+    match: { name: "Match pairs", icon: "🧩", kind: "spot", skill: "meaning", start: matchRound,
+      blurb: "Race the clock to pair six Vietnamese words with their English meanings." },
+  };
+  $("#modes").innerHTML = Object.keys(GAMES).map((id) => {
+    const g = GAMES[id];
+    return `<button class="mode" data-mode="${id}"><span class="mode-ico">${g.icon}</span><b>${esc(g.name)}</b>
+      <span>${esc(g.blurb)}</span><em class="kind">${esc(SRS.CONFIG.kinds[g.kind].label)}</em></button>`;
+  }).join("");
+  $("#modes").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) startSession(b.dataset.mode); });
+
   // ---------- keyboard ----------
   document.addEventListener("keydown", (e) => {
     if (current.view !== "play" || !session) return;
     const typing = e.target.tagName === "INPUT" && !e.target.readOnly;
     if (e.key === "Escape") return endSession(true);
     if (typing) return;
-    const m = session.mode;
+    if ((e.key === "z" || e.key === "Z") && !e.ctrlKey && !e.metaKey) return undoLast();
     if ((e.key === "s" || e.key === "S") && session.w) return speak(session.w.vi);
-    if (m === "flash") {
-      if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!$("#flip").classList.contains("flipped")) flipCard(); else rateFlash(2); }
-      if (["1", "2", "3", "4"].includes(e.key)) rateFlash(+e.key - 1);
-    } else if (m === "choice" || m === "tone") {
-      if (["1", "2", "3", "4"].includes(e.key) && !session.answered) (m === "choice" ? answerChoice : answerTone)(+e.key - 1);
-      else if (e.key === "Enter" && session.answered) { e.preventDefault(); next(); }
-    } else if (m === "type" && e.key === "Enter" && session.answered) { e.preventDefault(); next(); }
+    const g = GAMES[session.mode];
+    if (g.onKey) g.onKey(e);
   });
 
   // ---------- browse ----------
@@ -644,9 +719,9 @@
   });
 
   // ---------- range filters (Strength, Last review) ----------
-  // Typed as "3" (exactly 3), "1-2" (1 to 2) or "6+" (6 or more). Strength counts the dots shown (0–5).
+  // Typed as "3" (exactly 3), "1-2" (1 to 2) or "6+" (6 or more). Strength counts the dots shown (0–7, new = 0).
   const COL_FILTERS = {
-    4: { label: "dots", hint: "e.g. 2-4", value: (w) => Math.max(0, Math.min(5, strength(w))) },
+    4: { label: "dots", hint: "e.g. 3-4", value: (w) => Math.max(0, strength(w)) },
     5: { label: "days", hint: "e.g. 1-2", value: (w) => daysSince(w) }, // never-reviewed words have no value
   };
   const colFilter = {}; // column index -> { open, text }
@@ -727,10 +802,8 @@
     $("#browse-count").textContent = `${rows.length} word${rows.length === 1 ? "" : "s"}${filters.length ? " (filtered)" : ""}`;
     const shown = rows.slice(0, 600);
     $("#browse-table tbody").innerHTML = shown.map((w) => {
-      const b = strength(w);
-      const dots = Array.from({ length: 5 }, (_, i) => `<i class="${i < b ? "on" : ""}"></i>`).join("");
       return `<tr><td>${speakBtn(w.vi)}</td><td class="vi">${esc(w.vi)}</td><td>${esc(w.en)}</td><td class="muted small">${esc(w.level)} · ${esc(w.cat)}</td>
-        <td><span class="dots" title="${b < 0 ? "new" : "box " + b}">${dots}</span></td>${ageCell(w)}${noteCell(w)}</tr>`;
+        <td>${strengthCell(w)}</td>${ageCell(w)}${noteCell(w)}</tr>`;
     }).join("") + (rows.length > shown.length ? `<tr><td colspan="7" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
   }
   $("#browse-filters").addEventListener("click", (e) => {
@@ -1075,10 +1148,26 @@
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 
+  // Strength column: 7 dots, coloured by class.
+  function strengthCell(w) {
+    const cls = classOf(w), tip = esc(strengthTip(w));
+    const b = strength(w);
+    const dots = Array.from({ length: MAX_BOX }, (_, i) => `<i class="${i < b ? "on" : ""}"></i>`).join("");
+    return `<span class="dots ${cls}" title="${tip}">${dots}</span>`;
+  }
+  // Word list tooltip: "Confident · stable ~12 days · 94% recall now"
+  const CLASS_NAME = { new: "New", unconfident: "Unconfident", confident: "Confident", mastered: "Mastered" };
+  function strengthTip(w) {
+    const p = P(w.id);
+    if (!p) return "New — not practised yet";
+    const s = p.s, days = s < 1 ? `${Math.max(1, Math.round(s * 24))} hours` : `${Math.round(s)} day${Math.round(s) === 1 ? "" : "s"}`;
+    return `${CLASS_NAME[classOf(w)]} · stable ~${days} · ${Math.round(SRS.recallNow(p) * 100)}% recall now`;
+  }
+
   // ---------- stats ----------
   function renderStats() {
     const seen = WORDS.filter((w) => !isNew(w));
-    const mastered = seen.filter((w) => P(w.id).box >= MASTERED_BOX);
+    const mastered = seen.filter((w) => classOf(w) === "mastered");
     const right = seen.reduce((a, w) => a + P(w.id).right, 0), tot = seen.reduce((a, w) => a + P(w.id).seen, 0);
     const tiles = [
       [WORDS.length, "words in deck"], [seen.length, "words seen"], [mastered.length, "mastered"],
@@ -1087,12 +1176,12 @@
     $("#stat-tiles").innerHTML = tiles.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
     $("#level-bars").innerHTML = LEVELS.map((l) => {
       const ws = WORDS.filter((w) => w.level === l);
-      const m = ws.filter((w) => !isNew(w) && P(w.id).box >= MASTERED_BOX).length;
-      const lr = ws.filter((w) => !isNew(w) && P(w.id).box < MASTERED_BOX).length;
+      const n = { new: 0, unconfident: 0, confident: 0, mastered: 0 };
+      ws.forEach((w) => n[classOf(w)]++);
       const pc = (x) => (x / ws.length) * 100;
-      return `<div class="lbar"><div class="lbar-label"><b>${esc(l)}</b><span class="muted small">${m} mastered · ${lr} learning · ${ws.length - m - lr} new</span></div>
-        <div class="stack"><i class="m" style="width:${pc(m)}%"></i><i class="l" style="width:${pc(lr)}%"></i></div></div>`;
-    }).join("") + `<div class="legend"><span><i class="m"></i>mastered</span><span><i class="l"></i>learning</span><span><i></i>new</span></div>`;
+      return `<div class="lbar"><div class="lbar-label"><b>${esc(l)}</b><span class="muted small">${n.mastered} mastered · ${n.confident} confident · ${n.unconfident} unconfident · ${n.new} new</span></div>
+        <div class="stack"><i class="m" style="width:${pc(n.mastered)}%"></i><i class="c" style="width:${pc(n.confident)}%"></i><i class="l" style="width:${pc(n.unconfident)}%"></i></div></div>`;
+    }).join("") + `<div class="legend"><span><i class="m"></i>mastered (stable 30+ days)</span><span><i class="c"></i>confident (7+ days)</span><span><i class="l"></i>unconfident</span><span><i></i>new</span></div>`;
     const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (13 - i)); return d; });
     const vals = days.map((d) => store.history[d.toLocaleDateString("en-CA")] || 0);
     const max = Math.max(10, ...vals);
@@ -1102,9 +1191,10 @@
       <span class="d">${d.toLocaleDateString("en-AU", { weekday: "narrow" })}</span></div>`).join("");
   }
   // ---------- your data: backups, import, reminders ----------
-  // Backup file: { app: "hoc-tu", format: 2, exportedAt, progress, history, notes, settings }.
-  // Older backups (plain dump of the store, no "format") can still be imported.
-  const BACKUP_FORMAT = 2;
+  // Backup file: { app: "hoc-tu", format: 3, exportedAt, progress, history, notes, settings }.
+  // Format 3 added stability (progress[id].s, .lapsed). Format 2 and older backups (plain dump of the store, no "format")
+  // can still be imported: their stability is worked out from the box.
+  const BACKUP_FORMAT = 3;
   const BACKUP_EVERY = 7 * DAY;           // remind after a week of changes that aren't in a backup
   const SNOOZE = 2 * DAY;
   const STORAGE_BUDGET = 2500000;         // characters; a cautious estimate of the browser's ~5 MB localStorage limit
@@ -1147,8 +1237,10 @@
     Object.keys(raw).forEach((id) => {
       const p = raw[id];
       if (!p || typeof p !== "object" || !Number.isFinite(+p.box)) return;
-      progress[id] = { box: Math.max(0, Math.min(INTERVALS.length - 1, Math.round(+p.box))), due: num(p.due), seen: num(p.seen), right: num(p.right), wrong: num(p.wrong) };
+      const s = num(p.s) > 0 ? Math.min(num(p.s), SRS.CONFIG.maxS) : SRS.sFromBox(p.box);
+      progress[id] = { s, box: SRS.boxFor(s), due: num(p.due), seen: num(p.seen), right: num(p.right), wrong: num(p.wrong) };
       if (num(p.last)) progress[id].last = num(p.last);
+      if (num(p.lapsed)) progress[id].lapsed = num(p.lapsed);
     });
     const history = {};
     Object.keys(data.history || {}).forEach((d) => { if (/^\d{4}-\d{2}-\d{2}$/.test(d) && num(data.history[d])) history[d] = num(data.history[d]); });
@@ -1328,5 +1420,5 @@
     if (!LEVELS.includes(store.settings.level) && store.settings.level !== "All") store.settings.level = LEVELS[0];
     show("home");
   }
-  window.__hocTu = { check, grade, store, daysSince: (vi) => { const w = WORDS.find((x) => x.vi === String(vi).normalize("NFC")); return w ? daysSince(w) : undefined; }, setDevOffset: (n) => DEV ? setDevOffset(n) : "open the app with ?dev first" }; // handy for debugging in the console
+  window.__hocTu = { check, grade, store, GAMES, undoLast, get session() { return session; }, daysSince: (vi) => { const w = WORDS.find((x) => x.vi === String(vi).normalize("NFC")); return w ? daysSince(w) : undefined; }, setDevOffset: (n) => DEV ? setDevOffset(n) : "open the app with ?dev first" }; // handy for debugging in the console
 })();
