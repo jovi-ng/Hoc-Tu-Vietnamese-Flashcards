@@ -16,7 +16,7 @@
     </button>
     <nav class="topnav">
       <button data-nav="home" class="active">Practise</button>
-      <button data-nav="browse">Word list</button>
+      <button data-nav="browse">My Lexicon</button>
       <button data-nav="stats">Progress</button>
     </nav>
     <div class="streak" id="streak" title="Daily streak">🔥 <span>0</span></div>
@@ -127,7 +127,7 @@
     <!-- BROWSE -->
     <section id="view-browse" class="view">
       <div class="panel-head">
-        <h1>Word list</h1>
+        <h1>My Lexicon</h1>
         <input type="search" id="search" placeholder="Search Vietnamese or English (tones optional)…" />
       </div>
       <div class="row gap wrap" id="browse-filters"></div>
@@ -163,7 +163,7 @@
   <div id="toast"></div>
 
   <script src="data/words.js"></script>
-  <!-- NOTE EDITOR (opened from the Word list) -->
+  <!-- NOTE EDITOR (opened from My Lexicon) -->
   <div class="overlay hidden" id="note-overlay">
     <div class="note-window" role="dialog" aria-modal="true" aria-labelledby="note-title">
       <div class="note-head">

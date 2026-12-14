@@ -8,7 +8,7 @@
   const BY_ID = new Map(WORDS.map((w) => [w.id, w]));
   const LEVELS = [...new Set(WORDS.map((w) => w.level))];
   const DAY = 86400000;
-  const MAX_BOX = SRS.CONFIG.intervals.length - 1; // dots shown in the Word list (0–7)
+  const MAX_BOX = SRS.CONFIG.intervals.length - 1; // dots shown in My Lexicon (0–7)
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1155,7 +1155,7 @@
     const dots = Array.from({ length: MAX_BOX }, (_, i) => `<i class="${i < b ? "on" : ""}"></i>`).join("");
     return `<span class="dots ${cls}" title="${tip}">${dots}</span>`;
   }
-  // Word list tooltip: "Confident · stable ~12 days · 94% recall now"
+  // My Lexicon tooltip: "Confident · stable ~12 days · 94% recall now"
   const CLASS_NAME = { new: "New", unconfident: "Unconfident", confident: "Confident", mastered: "Mastered" };
   function strengthTip(w) {
     const p = P(w.id);
@@ -1351,7 +1351,7 @@
       cats.get(w.cat).push(w); count++;
     });
     const orphans = noteCount() - count;                   // notes for words no longer in the spreadsheet
-    if (!count) return toast("You don't have any notes yet. Add one from the Word list.");
+    if (!count) return toast("You don't have any notes yet. Add one from My Lexicon.");
     const lines = ["# Học Từ notes", "", `Exported ${today()} · ${plural(count, "note")}`, ""];
     tree.forEach((cats, level) => {
       lines.push(`## ${level}`, "");

@@ -36,13 +36,13 @@ localStorage key `hoc-tu-v1`, written by `save()` (which returns `false` when st
 - `progress[id] = { s, box, due, seen, right, wrong, last, lapsed? }`, `history["YYYY-MM-DD"] = count`. `s` = stability in days (source of truth); `box` (0–7) is derived from it with `SRS.boxFor`. Old entries without `s` are migrated by `migrateStability()`.
 - `notes[id] = { text, updated }`. `text: ""` marks a deleted note and must be kept so merges don't bring it back. `normaliseNotes()` migrates old plain-string notes.
 - `meta = { lastBackup, since, snoozeUntil }` for backup reminders. Call `touch()` after any change the user would want backed up.
-- `settings` (including `hiddenCols` for the Word list).
+- `settings` (including `hiddenCols` for My Lexicon).
 
 Backups (Progress → Your data) use `{ app: "hoc-tu", format: 3, exportedAt, progress, history, notes, settings }` (format 3 added `s`/`lapsed`; format 2 still imports). If the shape changes, bump `BACKUP_FORMAT` and keep `readBackup()` able to read older files. Merge is "newest wins": per word by `last`, per note by `updated`, per day by the higher count.
 
 `http://localhost:8000` and `file://` are different origins with separate storage. Backups are the only way to move data between them.
 
-## Word list
+## My Lexicon
 - Columns are listed in `BROWSE_COLS`. To add one, update the `<th>` in `index.html`, the row template in `drawTable()`, add a `#browse-table.hide-cN` CSS rule, and bump the `colspan` of the "Showing first 600" row.
 - Range filters (`+` in the Strength / Last review chips) are configured in `COL_FILTERS` and parsed by `parseRange()` (`3`, `1-2`, `6+`).
 - The note editor (`const ed`) is a home-made live Markdown editor on a `contenteditable` div. Each line is a `<div class="ln">` whose `textContent` must equal that source line exactly. Markers sit in `<span class="mk">` and show only on `.active` lines. Don't re-render during IME composition (Vietnamese Telex/VNI). It has its own undo stack.
@@ -58,8 +58,8 @@ Strength is a forgetting-curve model (stability `s`, recall `R = 1/(1 + t/9s)`, 
 
 ## Testing changes
 - Strength/game changes: run `dev-notes/test-harness/s.html` steps `unit`, `play`, `undo`, `browse`, `stats`, `backup`. It POSTs its PASS/FAIL log to `/log`, and `dev-notes/test-harness/logserver.py` saves it to a file, so you get text instead of screenshots (see `dev-notes/Reference/Testing.md`).
-- After JS/CSS edits: open the game, try every mode (Flashcards, Multiple choice, Type it, Tone hunter, Match pairs), the Word list and Progress pages, and check the browser console for errors.
-- Open the app with `?dev` to get buttons that push the Word list "Last review" counter forward (display only; offset stored in `hoc-tu-dev-offset`).
+- After JS/CSS edits: open the game, try every mode (Flashcards, Multiple choice, Type it, Tone hunter, Match pairs), the My Lexicon and Progress pages, and check the browser console for errors.
+- Open the app with `?dev` to get buttons that push the My Lexicon "Last review" counter forward (display only; offset stored in `hoc-tu-dev-offset`).
 - For notes, also check: typing, Enter/Tab in lists, undo, paste, saving, the "Save your changes?" prompt, and typing with a Vietnamese input method.
 - No Node or Chrome here. Headless Firefox screenshots of scripted test pages work well: see `dev-notes/Reference/Testing.md` and `dev-notes/test-harness/`.
 - After Python edits: `python update.py --no-audio` should print "no changes" on an unchanged sheet.
