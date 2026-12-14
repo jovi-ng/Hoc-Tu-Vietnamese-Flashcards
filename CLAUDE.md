@@ -56,6 +56,9 @@ Strength is a forgetting-curve model (stability `s`, recall `R = 1/(1 + t/9s)`, 
 - **Type it near misses** are scored in `check()` with `TEXT_CREDIT` (hỏi/ngã swap, typo, tones, accents). Credit ≥ `SRS.CONFIG.passCredit` (0.5) counts as right; lower credit is a partial miss with a smaller loss.
 - **Undo** (`Z`) restores the snapshot `grade()` returns; keep `grade()` the only writer of `progress` during play so undo stays correct.
 
+## Settings menu
+The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `app.js`. To add a setting, add a field there (`key, type: select|toggle|range|button, label, hint?, options|min/max/step/fmt|run, disabled?(), apply?(value)`) and a default for the key in `load()`. No HTML is needed, and values in `store.settings` are included in backups automatically. Group new things into sections (e.g. Appearance, Your data). Dark mode should swap the CSS variables in `:root` rather than adding per-element rules. Test with `dev-notes/test-harness/set.html`.
+
 ## Testing changes
 - Strength/game changes: run `dev-notes/test-harness/s.html` steps `unit`, `play`, `undo`, `browse`, `stats`, `backup`. It POSTs its PASS/FAIL log to `/log`, and `dev-notes/test-harness/logserver.py` saves it to a file, so you get text instead of screenshots (see `dev-notes/Reference/Testing.md`).
 - After JS/CSS edits: open the game, try every mode (Flashcards, Multiple choice, Type it, Tone hunter, Match pairs), the My Lexicon and Progress pages, and check the browser console for errors.

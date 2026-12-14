@@ -24,7 +24,8 @@
       history: s.history || {},            // yyyy-mm-dd -> reviews
       notes: normaliseNotes(s.notes, Date.now()), // id -> { text, updated }; text "" marks a deleted note (for merging)
       meta: Object.assign({ lastBackup: 0, since: 0, snoozeUntil: 0 }, s.meta || {}), // backup reminders
-      settings: Object.assign({ level: LEVELS[0] || "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded", hiddenCols: [] }, s.settings || {}),
+      settings: Object.assign({ level: LEVELS[0] || "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded", hiddenCols: [],
+        volume: 1, speed: 1, strengthView: "dots" }, s.settings || {}), // last line: settings menu (SETTINGS_MENU)
     };
   }
   // Notes used to be plain strings; now each is { text, updated } so backups can be merged by "newest wins".
@@ -202,6 +203,8 @@
       player.pause();
       player.src = "audio/" + encodeURIComponent(file);
       player.currentTime = 0;
+      player.volume = store.settings.volume;
+      player.playbackRate = player.defaultPlaybackRate = store.settings.speed;
       player.play().catch(() => speakBrowser(text));
       return;
     }
@@ -213,7 +216,8 @@
     if (!viVoice && !warnedVoice) { warnedVoice = true; toast("No Vietnamese voice found — install one in your OS settings for proper pronunciation."); }
     speechSynthesis.cancel();
     const u = new SpeechSynthesisUtterance(text.replace(/\([^)]*\)/g, ""));
-    u.lang = "vi-VN"; if (viVoice) u.voice = viVoice; u.rate = 0.85;
+    u.lang = "vi-VN"; if (viVoice) u.voice = viVoice;
+    u.rate = 0.85 * store.settings.speed; u.volume = store.settings.volume;
     speechSynthesis.speak(u);
   }
   const speakBtn = (text) => `<button class="speak" data-say="${esc(text)}" title="Listen (S)" aria-label="Listen">🔊</button>`;
@@ -665,7 +669,7 @@
 
   // ---------- keyboard ----------
   document.addEventListener("keydown", (e) => {
-    if (current.view !== "play" || !session) return;
+    if (current.view !== "play" || !session || settingsOpen()) return;
     const typing = e.target.tagName === "INPUT" && !e.target.readOnly;
     if (e.key === "Escape") return endSession(true);
     if (typing) return;
@@ -673,6 +677,79 @@
     if ((e.key === "s" || e.key === "S") && session.w) return speak(session.w.vi);
     const g = GAMES[session.mode];
     if (g.onKey) g.onKey(e);
+  });
+
+  // ---------- settings menu (gear, top right) ----------
+  // The menu is built from SETTINGS_MENU: add a field here and it appears, saved in store.settings[key]
+  // (give it a default in load()). Field types: select, toggle, range, button.
+  //   { key, type, label, hint?, options (array or function → [[value, text]]), min/max/step/fmt (range),
+  //     run (button), disabled?() , apply?(value) — runs after a change (and live while a range slider moves) }
+  // Ideas for later sections: Appearance (dark mode, text size), Your data (move export/import here), more voices.
+  const SETTINGS_MENU = [
+    { title: "Audio", fields: [
+      { key: "voice", type: "select", label: "Voice",
+        options: () => [["recorded", HAS_RECORDED ? `Recorded: ${window.AUDIO.voice || "VieNeu"}` : "Recorded (none yet)"], ["browser", "Browser voice"]],
+        disabled: () => !HAS_RECORDED, apply: () => sampleVoice() },
+      { key: "volume", type: "range", label: "Volume", min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" },
+      { key: "speed", type: "range", label: "Speed", min: 0.5, max: 1.5, step: 0.05, fmt: (v) => v.toFixed(2) + "×",
+        hint: "Recorded audio keeps its pitch when slowed down." },
+      { key: "audio", type: "toggle", label: "Auto-play Vietnamese audio" },
+      { type: "button", label: "▶ Test voice", run: () => sampleVoice() },
+    ] },
+    { title: "Display", fields: [
+      { key: "strengthView", type: "select", label: "Word strength in My Lexicon",
+        options: [["dots", "7 dots"], ["raw", "Raw score (days stable)"]],
+        hint: "Raw score is the stability: about how many days until you'd likely forget the word.",
+        apply: () => { delete colFilter[4]; if (current.view === "browse") renderBrowse(); } },
+    ] },
+  ];
+  const sampleVoice = () => speak(Object.keys(RECORDED)[0] || "xin chào");
+  const settingsOpen = () => !$("#settings-overlay").classList.contains("hidden");
+  function settingField(f, si, fi) {
+    const id = `set-${si}-${fi}`, v = store.settings[f.key], dis = f.disabled && f.disabled() ? "disabled" : "";
+    const hint = f.hint ? `<small>${esc(f.hint)}</small>` : "";
+    if (f.type === "button") return `<div class="set-field"><button class="secondary" data-set="${si}-${fi}">${esc(f.label)}</button></div>`;
+    if (f.type === "toggle") return `<label class="set-field"><span class="set-row">${esc(f.label)}<input type="checkbox" id="${id}" data-set="${si}-${fi}" ${v ? "checked" : ""} ${dis} /></span>${hint}</label>`;
+    if (f.type === "range") return `<label class="set-field" for="${id}"><span class="set-row">${esc(f.label)}<output>${esc(f.fmt ? f.fmt(v) : v)}</output></span>
+      <input type="range" id="${id}" data-set="${si}-${fi}" min="${f.min}" max="${f.max}" step="${f.step}" value="${v}" ${dis} />${hint}</label>`;
+    const opts = typeof f.options === "function" ? f.options() : f.options;
+    return `<label class="set-field" for="${id}">${esc(f.label)}<select id="${id}" data-set="${si}-${fi}" ${dis}>`
+      + opts.map(([val, txt]) => `<option value="${esc(val)}" ${String(v) === String(val) ? "selected" : ""}>${esc(txt)}</option>`).join("") + `</select>${hint}</label>`;
+  }
+  function renderSettings() {
+    $("#settings-body").innerHTML = SETTINGS_MENU.map((s, si) => `<section class="set-section"><h3>${esc(s.title)}</h3>`
+      + s.fields.map((f, fi) => settingField(f, si, fi)).join("") + `</section>`).join("");
+  }
+  const fieldOf = (el) => { const [si, fi] = el.dataset.set.split("-").map(Number); return SETTINGS_MENU[si].fields[fi]; };
+  function setSetting(f, el, final) {
+    const v = f.type === "toggle" ? el.checked : f.type === "range" ? +el.value : el.value;
+    store.settings[f.key] = v;
+    if (f.type === "range") el.parentElement.querySelector("output").textContent = f.fmt ? f.fmt(v) : v;
+    if (final) { save(); if (current.view === "home") renderHome(); }
+    if (f.apply) f.apply(v);
+  }
+  $("#settings-body").addEventListener("input", (e) => { if (e.target.type === "range") setSetting(fieldOf(e.target), e.target, false); });
+  $("#settings-body").addEventListener("change", (e) => { if (e.target.dataset.set) setSetting(fieldOf(e.target), e.target, true); });
+  $("#settings-body").addEventListener("click", (e) => { const b = e.target.closest("button[data-set]"); if (b) fieldOf(b).run(); });
+  let settingsOpener = null;
+  function openSettings() {
+    settingsOpener = document.activeElement;
+    renderSettings();
+    $("#settings-overlay").classList.remove("hidden");
+    $("#settings-btn").setAttribute("aria-expanded", "true");
+    $("#settings-close").focus();
+  }
+  function closeSettings() {
+    $("#settings-overlay").classList.add("hidden");
+    $("#settings-btn").setAttribute("aria-expanded", "false");
+    if (settingsOpener && settingsOpener.focus) settingsOpener.focus();
+  }
+  $("#settings-btn").onclick = () => (settingsOpen() ? closeSettings() : openSettings());
+  $("#settings-close").onclick = closeSettings;
+  $("#settings-overlay").addEventListener("mousedown", (e) => { if (e.target === e.currentTarget) closeSettings(); });
+  $("#settings-overlay").addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); closeSettings(); }
+    if (e.key === "Tab") trapTab(e, $(".drawer"));
   });
 
   // ---------- browse ----------
@@ -719,9 +796,12 @@
   });
 
   // ---------- range filters (Strength, Last review) ----------
-  // Typed as "3" (exactly 3), "1-2" (1 to 2) or "6+" (6 or more). Strength counts the dots shown (0–7, new = 0).
+  // Typed as "3" (exactly 3), "1-2" (1 to 2) or "6+" (6 or more). Strength counts the dots shown (0–7, new = 0),
+  // or, with Settings → Word strength = raw score, the days of stability (new words have no value).
+  const rawStrength = () => store.settings.strengthView === "raw";
   const COL_FILTERS = {
-    4: { label: "dots", hint: "e.g. 3-4", value: (w) => Math.max(0, strength(w)) },
+    4: { get label() { return rawStrength() ? "days stable" : "dots"; }, get hint() { return rawStrength() ? "e.g. 7-30" : "e.g. 3-4"; },
+      value: (w) => (rawStrength() ? (P(w.id) ? P(w.id).s : null) : Math.max(0, strength(w))) },
     5: { label: "days", hint: "e.g. 1-2", value: (w) => daysSince(w) }, // never-reviewed words have no value
   };
   const colFilter = {}; // column index -> { open, text }
@@ -1141,16 +1221,21 @@
   });
   // Keep keyboard focus inside an open window.
   function trapTab(e, box) {
-    const f = $$("button, textarea, [tabindex='0'], [contenteditable='true']", box).filter((el) => el.offsetParent !== null && !el.disabled);
+    const f = $$("button, input, select, textarea, [tabindex='0'], [contenteditable='true']", box).filter((el) => el.offsetParent !== null && !el.disabled);
     if (!f.length) return;
     const first = f[0], last = f[f.length - 1];
     if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
     else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
   }
 
-  // Strength column: 7 dots, coloured by class.
+  // Strength column: 7 dots, or the raw score (stability in days) when Settings → Word strength = raw.
   function strengthCell(w) {
     const cls = classOf(w), tip = esc(strengthTip(w));
+    if (rawStrength()) {
+      const p = P(w.id);
+      const txt = !p ? "—" : p.s < 1 ? `${Math.max(1, Math.round(p.s * 24))} h` : `${p.s < 10 ? p.s.toFixed(1) : Math.round(p.s)} d`;
+      return `<span class="raw ${cls}" title="${tip}">${txt}</span>`;
+    }
     const b = strength(w);
     const dots = Array.from({ length: MAX_BOX }, (_, i) => `<i class="${i < b ? "on" : ""}"></i>`).join("");
     return `<span class="dots ${cls}" title="${tip}">${dots}</span>`;
