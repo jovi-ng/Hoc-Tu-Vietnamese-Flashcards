@@ -2,15 +2,17 @@
    Plain JavaScript, no build step. Data comes from data/words.js (window.WORDS). */
 (function () {
   "use strict";
-  const { stripTones, stripAll, toneVariants, applyTone, toneOf, shuffle } = window.Tones;
+  const { stripAll } = window.Tones;
   const SRS = window.SRS;
   const HT = window.HocTu, { $, $$, esc, plural, trapTab, toast } = HT.dom, { DAY, dayKey, today, calDay, fmtDate, daysAgo } = HT.dates;
-  const { state, settings, storage, events, entries } = HT, { save, touch } = state, { levelOf, topicOf, topicKey } = entries;
+  const { state, settings, storage, events, entries, progress, selection, games } = HT, { save, touch } = state, { levelOf, topicOf, topicKey } = entries;
+  const { get: P, isNew, isDue, strength, classOf, streak } = progress, play = HT.session;
   const { speak, speakBtn, sampleVoice } = HT.audio;
   const MAX_BOX = SRS.CONFIG.intervals.length - 1; // dots shown in My Lexicon (0–7)
   state.load({ level: entries.levels()[0] || "All" });
   const store = state.data;
   store.notes = normaliseNotes(store.notes, Date.now());
+  progress.init();
   // Notes used to be plain strings; now each is { text, updated } so backups can be merged by "newest wins".
   function normaliseNotes(raw, fallbackTime) {
     const out = {};
@@ -22,141 +24,6 @@
     });
     return out;
   }
-  // Older versions keyed progress by row number; move it to the stable word IDs.
-  (function migrateNumericIds() {
-    const keys = Object.keys(store.progress);
-    if (!keys.length || !keys.every((k) => /^\d{1,5}$/.test(k))) return;
-    const moved = {};
-    keys.forEach((k) => { const w = entries.atRow(+k); if (w) moved[w.id] = store.progress[k]; });
-    store.progress = moved;
-    storage.write(store);
-  })();
-  // Progress from before the stability model only had a Leitner box: give it a stability (due dates are kept).
-  (function migrateStability() {
-    let n = 0;
-    Object.values(store.progress).forEach((p) => { if (p && !(p.s > 0)) { p.s = SRS.sFromBox(p.box); p.box = SRS.boxFor(p.s); n++; } });
-    if (n) storage.write(store);
-  })();
-  const P = (id) => store.progress[id];
-
-  // ---------- spaced repetition ----------
-  // o = { kind, c, options?, answerLang?, prompt?, adjust? } (see SRS.update in js/srs.js).
-  // Returns an undo snapshot so a misclick can be taken back.
-  function grade(id, o) {
-    const prev = store.progress[id], d = today();
-    const r = SRS.update(prev, o);
-    store.progress[id] = r.p;
-    touch();
-    store.history[d] = (store.history[d] || 0) + 1;
-    save();
-    return { id, prev, day: d, ok: r.ok };
-  }
-  function ungrade(u) {
-    if (u.prev) store.progress[u.id] = u.prev; else delete store.progress[u.id];
-    if (store.history[u.day] > 1) store.history[u.day]--; else delete store.history[u.day];
-    save();
-  }
-  const isNew = (w) => !P(w.id);
-  const isDue = (w) => P(w.id) && P(w.id).due <= Date.now();
-  const strength = (w) => { const p = P(w.id); return !p ? -1 : p.s > 0 ? SRS.boxFor(p.s) : p.box; }; // dots: always derived from s
-  const classOf = (w) => SRS.classOf(P(w.id));
-
-  function streak() {
-    let n = 0;
-    const d = new Date();
-    if (!store.history[dayKey(d)]) d.setDate(d.getDate() - 1);
-    while (store.history[dayKey(d)]) { n++; d.setDate(d.getDate() - 1); }
-    return n;
-  }
-
-  // ---------- selection ----------
-  function selectedWords() {
-    const s = settings.all();
-    const cats = s.cats ? new Set(s.cats) : null;
-    return entries.inLevel(s.level).filter((w) => !cats || cats.has(topicKey(w)));
-  }
-  function buildPool(words, size, pool) {
-    const n = Number(size);
-    let out;
-    if (pool === "new") out = words.filter(isNew);
-    else if (pool === "review") out = shuffle(words.filter((w) => !isNew(w)));
-    else if (pool === "weak") out = words.filter((w) => !isNew(w)).sort((a, b) => (SRS.recallNow(P(a.id)) - SRS.recallNow(P(b.id))) || (P(b.id).wrong - P(a.id).wrong));
-    else if (pool === "all") out = shuffle(words.slice());
-    else {
-      const due = words.filter(isDue).sort((a, b) => P(a.id).due - P(b.id).due);
-      out = due.concat(words.filter(isNew));
-    }
-    return shuffle(out.slice(0, n));
-  }
-
-  // ---------- answer checking ----------
-  const norm = (s) => s.normalize("NFC").toLowerCase().replace(/[“”"'’.!?…]/g, "").replace(/\s+/g, " ").trim();
-  function englishAlts(en) {
-    const base = en.replace(/\([^)]*\)/g, " ");
-    const alts = base.split(/[\/;,]| or /).map(norm).filter(Boolean);
-    const extra = [];
-    alts.forEach((a) => {
-      const m = a.match(/^(to|a|an|the)\s+(.+)$/);
-      if (m) extra.push(m[2]);
-    });
-    return [...new Set([norm(base), ...alts, ...extra])];
-  }
-  function vietAlts(vi) {
-    const base = vi.replace(/\([^)]*\)/g, " ");
-    return [...new Set([norm(base), ...base.split(/[\/;,]/).map(norm).filter(Boolean)])];
-  }
-  function lev(a, b) {
-    const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i]);
-    for (let j = 1; j <= n; j++) d[0][j] = j;
-    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-    return d[m][n];
-  }
-  // A near miss that is really another word ("con cò" for "con bò", "police" for "polite") isn't a typo.
-  // Everything in the word list that could be typed as an answer, per language; built on first use.
-  const realAnswers = {};
-  const bare = (s) => s.replace(/^(to|a|an|the)\s+/, "");
-  function isOtherWord(x, lang) {
-    if (!realAnswers[lang]) realAnswers[lang] = new Set(entries.all().flatMap((w) => (lang === "en" ? englishAlts(w.en) : vietAlts(w.vi))));
-    return realAnswers[lang].has(x) || (lang === "en" && realAnswers[lang].has(bare(x)));
-  }
-  const pluralOnly = (a, b) => a + "s" === b || b + "s" === a; // friend / friends is still a near miss
-  // Score a typed answer. Returns { ok, c, note }: c is the credit from 0 to 1 (see TEXT_CREDIT), ok = c ≥ pass mark.
-  const TEXT_CREDIT = { exact: 1, hoiNga: 0.75, typo: 0.6, toneBase: 0.2, toneSpread: 0.2, accents: 0.15 };
-  function check(input, w, answerLang) {
-    const x = norm(input);
-    const res = (c, note) => ({ ok: c >= SRS.CONFIG.passCredit, c, note: note || "" });
-    if (!x) return res(0);
-    const different = () => res(0, `“${x}” is a different word.`);
-    if (answerLang === "en") {
-      const alts = englishAlts(w.en);
-      if (alts.includes(x) || alts.includes(bare(x))) return res(TEXT_CREDIT.exact);
-      const near = x.length > 4 ? alts.filter((a) => lev(a, x) <= 1) : [];
-      if (!near.length) return res(0);
-      if (isOtherWord(x, "en") && !near.some((a) => pluralOnly(a, x))) return different();
-      return res(TEXT_CREDIT.typo, "Close enough — watch the spelling.");
-    }
-    let best = res(0);
-    const keep = (r) => { if (r.c > best.c) best = r; };
-    for (const a of vietAlts(w.vi)) {
-      if (a === x) return res(TEXT_CREDIT.exact);
-      if (stripTones(a) === stripTones(x)) {
-        // Same letters, some tones wrong. Compare syllable by syllable.
-        const as = a.split(" "), xs = x.split(" ");
-        const wrong = as.map((sy, i) => [toneOf(sy), toneOf(xs[i] || "")]).filter(([t1, t2]) => t1 !== t2);
-        if (wrong.every(([t1, t2]) => (t1 === 3 && t2 === 4) || (t1 === 4 && t2 === 3)))
-          keep(res(TEXT_CREDIT.hoiNga, "Watch the hỏi/ngã spelling (they sound the same in the South)."));
-        else keep(res(TEXT_CREDIT.toneBase + TEXT_CREDIT.toneSpread * (1 - wrong.length / as.length), "Right letters — check your tones."));
-      } else if (stripAll(a) === stripAll(x)) keep(res(TEXT_CREDIT.accents, "Right letters — check your accents and tones."));
-      else if (x.length > 4 && lev(a, x) <= 1) {
-        if (!isOtherWord(x, "vi")) keep(res(TEXT_CREDIT.typo, "Close enough — watch the spelling."));
-        else if (!best.c) best = different();
-      }
-    }
-    return best;
-  }
-
-  // ---------- audio ----------
   // ---------- navigation ----------
   function show(view) {
     $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
@@ -170,11 +37,12 @@
   }
   document.addEventListener("click", (e) => {
     const nav = e.target.closest("[data-nav]");
-    if (nav) { if (session) endSession(false); show(nav.dataset.nav); }
+    if (nav) { if (play.current) play.end(false); show(nav.dataset.nav); }
     const say = e.target.closest("[data-say]");
     if (say) { e.stopPropagation(); speak(say.dataset.say); }
   });
   const current = { view: "home" };
+  events.on("view:show", show);
 
   // ---------- home ----------
   function renderHome() {
@@ -200,13 +68,13 @@
       return `<button class="chip ${on ? "on" : ""}" data-cat="${esc(c.key)}">${esc(c.cat)}${s.level === "All" ? ` <em>${esc(c.level)}</em>` : ""}
         <span class="n">${c.n}</span>${due ? `<span class="due">${due}</span>` : ""}</button>`;
     }).join("");
-    const words = selectedWords();
+    const words = selection.selectedWords();
     $("#cat-summary").textContent = sel ? `${sel.size} of ${cats.length} selected · ${words.length} words` : `all ${cats.length} · ${words.length} words`;
     const meta = entries.info();
     $("#hero-sub").textContent = `Pick a level and some topics, then choose a mode.` + (meta ? ` · ${entries.all().length} words, updated ${meta.built}` : "");
     $("#due-count").textContent = entries.all().filter(isDue).length;
     $("#new-count").textContent = words.filter(isNew).length;
-    $("#today-count").textContent = store.history[today()] || 0;
+    $("#today-count").textContent = progress.reviewsOn(today());
     $("#opt-direction").value = s.direction;
     $("#opt-size").value = s.size;
     $("#opt-pool").value = s.pool;
@@ -239,378 +107,22 @@
   $("#opt-audio").addEventListener("change", (e) => { settings.set({ audio: e.target.checked }); });
   $("#opt-voice").addEventListener("change", (e) => { settings.set({ voice: e.target.value }); sampleVoice(); });
 
-  // ---------- session ----------
-  let session = null;
-  function startSession(mode, forcedCards) {
-    const s = settings.all();
-    const words = selectedWords();
-    if (s.cats && s.cats.length === 0) return toast("Pick at least one topic.");
-    let cards = forcedCards || buildPool(words, s.size, s.pool);
-    if (!cards.length) {
-      if (s.pool === "smart" || s.pool === "review" || s.pool === "weak") {
-        cards = shuffle(words.slice()).slice(0, Number(s.size));
-        toast("Nothing due here — practising a random mix instead.");
-      } else return toast("No words match those settings.");
-    }
-    const g = GAMES[mode];
-    if (g.filterCards) {
-      cards = cards.filter(g.filterCards);
-      if (cards.length < 1) return toast(g.noCards || "None of these words work in this game — try other topics.");
-    }
-    session = { mode, cards, queue: cards.slice(), i: 0, right: 0, done: 0, missed: new Map(), start: Date.now(), total: cards.length, locked: false, undo: null };
-    show("play");
-    showUndo(false);
-    if (g.start) return g.start();
-    next();
-  }
-  function endSession(showResults = true) {
-    if (!session) return;
-    if (session.timer) clearInterval(session.timer);
-    const s = session; session = null;
-    showUndo(false);
-    if (!showResults) return;
-    const secs = Math.round((Date.now() - s.start) / 1000);
-    const acc = s.done ? Math.round((s.right / s.done) * 100) : 0;
-    $("#res-acc").textContent = acc + "%";
-    $("#res-n").textContent = s.total;
-    $("#res-time").textContent = secs >= 60 ? `${Math.floor(secs / 60)}m ${secs % 60}s` : secs + "s";
-    $("#res-title").textContent = acc >= 90 ? "Xuất sắc! 🎉" : acc >= 70 ? "Giỏi lắm! 👏" : acc >= 40 ? "Cố lên! 💪" : "Từ từ thôi 🌱";
-    $("#res-sub").textContent = `${modeName(s.mode)} · ${s.right} of ${s.done} answers right`;
-    const missed = [...s.missed.values()];
-    $("#res-missed").innerHTML = missed.length ? `<h3>Words to revisit</h3><ul class="missed">${missed.map((w) =>
-      `<li>${speakBtn(w.vi)}<b>${esc(w.vi)}</b><span>${esc(w.en)}</span></li>`).join("")}</ul>` : `<p class="muted">No mistakes. Nice.</p>`;
-    $("#res-missed-btn").style.display = missed.length ? "" : "none";
-    $("#res-again").onclick = () => startSession(s.mode);
-    $("#res-missed-btn").onclick = () => startSession(s.mode === "match" && missed.length < 3 ? "flash" : s.mode, shuffle(missed));
-    show("results");
-    $("#streak span").textContent = streak();
-  }
-  $("#quit").onclick = () => endSession(true);
-  const modeName = (m) => GAMES[m].name;
-
-  function updateTop() {
-    const s = session;
-    $("#progress-bar").style.width = Math.min(100, (s.i / s.total) * 100) + "%";
-    $("#score").textContent = `${s.right} / ${s.done}`;
-  }
-  function dirFor() {
-    const d = settings.get("direction");
-    return d === "mix" ? (Math.random() < 0.5 ? "vi-en" : "en-vi") : d;
-  }
-  // Every game reports an answer here: o = { c (credit 0–1), options?, answerLang?, prompt? }.
-  // The game's task kind comes from GAMES; the strength maths is in js/srs.js. Returns whether it counts as right.
-  function record(w, o) {
-    const s = session, g = GAMES[s.mode];
-    const wasMissed = s.missed.has(w.id);
-    const u = grade(w.id, Object.assign({ kind: g.kind, adjust: g.adjust }, o));
-    s.done++;
-    if (u.ok) s.right++; else s.missed.set(w.id, w);
-    s.undo = Object.assign(u, { w, wasMissed, requeued: false });
-    showUndo(true);
-    return u.ok;
-  }
-  // Undo the last answer (a misclick): strength goes back to what it was and the card counts as skipped.
-  function showUndo(on) { $("#undo").classList.toggle("hidden", !on); }
-  function undoLast() {
-    const s = session, u = s && s.undo;
-    if (!u) return;
-    ungrade(u);
-    s.done--;
-    if (u.ok) s.right--; else if (!u.wasMissed) s.missed.delete(u.w.id);
-    if (u.requeued) { const k = s.queue.indexOf(u.w); if (k >= 0) s.queue.splice(k, 1); s.i++; }
-    s.undo = null; showUndo(false); updateTop();
-    const fb = $("#fb .fb");
-    if (fb && s.w === u.w) {
-      fb.className = "fb skip";
-      fb.querySelector("b").textContent = "Skipped — strength unchanged";
-      const note = fb.querySelector("b + span"); if (note) note.remove();
-    } else toast(`Undone: “${u.w.vi}” is back to how it was.`);
-  }
-  $("#undo").onclick = undoLast;
-  // Misclick guard: ignore answers in the first moment after a card (or a flipped card) appears.
-  const MISCLICK_MS = 250;
-  const tooSoon = () => !session || Date.now() - (session.shownAt || 0) < MISCLICK_MS;
-  function next() {
-    const s = session;
-    if (!s) return;
-    if (!s.queue.length) return endSession(true);
-    s.w = s.queue.shift(); s.dir = dirFor(); s.locked = false; s.answered = false; s.shownAt = Date.now();
-    updateTop();
-    GAMES[s.mode].render();
-    if (settings.get("audio") && (s.dir === "vi-en" || s.mode === "tone") && s.mode !== "tone") speak(s.w.vi);
-  }
-  const tag = (w) => `<div class="card-tag">${esc(levelOf(w))} · ${esc(topicOf(w))}</div>`;
-
-  // Flashcards
-  function renderFlash() {
-    const { w, dir } = session;
-    const front = dir === "vi-en" ? `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}` : `<div class="big">${esc(w.en)}</div>`;
-    const back = dir === "vi-en" ? `<div class="big">${esc(w.en)}</div>` : `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}`;
-    $("#stage").innerHTML = `
-      <div class="flip" id="flip" tabindex="0">
-        <div class="face front">${tag(w)}${front}<p class="tap">tap or press space to flip</p></div>
-        <div class="face back">${tag(w)}<div class="small-q">${esc(dir === "vi-en" ? w.vi : w.en)}</div>${back}</div>
-      </div>
-      <div class="rate hidden" id="rate">
-        <button data-q="0" class="r0"><b>Again</b><span>1</span></button>
-        <button data-q="1" class="r1"><b>Hard</b><span>2</span></button>
-        <button data-q="2" class="r2"><b>Good</b><span>3</span></button>
-        <button data-q="3" class="r3"><b>Easy</b><span>4</span></button>
-      </div>`;
-    $("#flip").onclick = flipCard;
-    $("#rate").onclick = (e) => { const b = e.target.closest("[data-q]"); if (b) rateFlash(+b.dataset.q); };
-    $("#key-hint").textContent = "Space: flip · 1–4: rate · S: listen";
-  }
-  function flipCard() {
-    const f = $("#flip"); if (!f) return;
-    f.classList.toggle("flipped");
-    if (f.classList.contains("flipped")) {
-      session.shownAt = Date.now();
-      $("#rate").classList.remove("hidden");
-      if (settings.get("audio") && session.dir === "en-vi") speak(session.w.vi);
-    }
-  }
-  function rateFlash(q) {
-    if (!$("#flip").classList.contains("flipped") || session.locked || tooSoon()) return;
-    session.locked = true;
-    const ok = record(session.w, { c: SRS.CONFIG.ratingCredit[q], answerLang: session.dir === "vi-en" ? "en" : "vi" });
-    if (!ok) { session.queue.splice(Math.min(3, session.queue.length), 0, session.w); session.undo.requeued = true; } // see it again soon
-    else session.i++;
-    next();
-  }
-
-  // Multiple choice
-  function distractors(w, n, field) {
-    const same = entries.all().filter((x) => topicOf(x) === topicOf(w) && x.id !== w.id && x[field] !== w[field]);
-    const lvl = entries.all().filter((x) => levelOf(x) === levelOf(w) && topicOf(x) !== topicOf(w) && x[field] !== w[field]);
-    const picks = [], seen = new Set([norm(w[field])]);
-    for (const x of shuffle(same).concat(shuffle(lvl))) {
-      if (picks.length >= n) break;
-      if (seen.has(norm(x[field]))) continue;
-      seen.add(norm(x[field])); picks.push(x);
-    }
-    return picks;
-  }
-  function renderChoice() {
-    const { w, dir } = session;
-    const field = dir === "vi-en" ? "en" : "vi";
-    const opts = shuffle([w, ...distractors(w, 3, field)]);
-    session.opts = opts;
-    $("#stage").innerHTML = `
-      <div class="qcard">${tag(w)}
-        ${dir === "vi-en" ? `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}` : `<div class="big">${esc(w.en)}</div>`}
-        <p class="muted">${dir === "vi-en" ? "What does this mean?" : "How do you say this in Vietnamese?"}</p>
-      </div>
-      <div class="options">${opts.map((o, i) => `<button class="opt ${field === "vi" ? "vi" : ""}" data-i="${i}"><kbd>${i + 1}</kbd>${esc(o[field])}</button>`).join("")}</div>
-      <div class="feedback" id="fb"></div>`;
-    $(".options").onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) answerChoice(+b.dataset.i); };
-    $("#key-hint").textContent = "1–4: choose · Enter: next · S: listen";
-  }
-  function answerChoice(i) {
-    const s = session;
-    if (s.answered || tooSoon()) return;
-    s.answered = true;
-    const field = s.dir === "vi-en" ? "en" : "vi";
-    const ok = s.opts[i].id === s.w.id || s.opts[i][field] === s.w[field];
-    $$(".opt").forEach((b, j) => {
-      if (s.opts[j].id === s.w.id) b.classList.add("right");
-      else if (j === i) b.classList.add("wrong");
-      b.disabled = true;
-    });
-    record(s.w, { c: ok ? 1 : 0, options: s.opts.length, answerLang: field }); s.i++; updateTop();
-    feedback(ok, "", false);
-  }
-  function feedback(ok, note, isTone) {
-    const s = session, w = s.w;
-    $("#fb").innerHTML = `<div class="fb ${ok ? "ok" : "bad"}">
-      <b>${ok ? "Đúng rồi! ✓" : "Chưa đúng ✗"}</b>${note ? `<span>${esc(note)}</span>` : ""}
-      <div class="ans"><span class="vi">${esc(w.vi)}</span> ${speakBtn(w.vi)} = ${esc(w.en)}</div>
-      <button class="primary" id="next">Next →</button></div>`;
-    $("#next").onclick = next;
-    if (!ok || settings.get("audio") || isTone) speak(w.vi);
-    $("#next").focus();
-  }
-
-  // Typing
-  function renderType() {
-    const { w, dir } = session;
-    const ansLang = dir === "vi-en" ? "en" : "vi";
-    $("#stage").innerHTML = `
-      <div class="qcard">${tag(w)}
-        ${dir === "vi-en" ? `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}` : `<div class="big">${esc(w.en)}</div>`}
-        <p class="muted">Type the ${ansLang === "en" ? "English" : "Vietnamese"}${ansLang === "en" ? " (any one meaning is fine)" : ""}</p>
-      </div>
-      <form class="typebox" id="typeform" autocomplete="off">
-        <input id="answer" class="${ansLang === "vi" ? "vi" : ""}" placeholder="${ansLang === "vi" ? "Gõ tiếng Việt…" : "Type in English…"}" autocapitalize="off" spellcheck="false" />
-        <button class="primary">Check</button>
-      </form>
-      ${ansLang === "vi" ? accentBar() : ""}
-      <button class="link center-block" id="giveup">I don't know — show me</button>
-      <div class="feedback" id="fb"></div>`;
-    const inp = $("#answer");
-    inp.focus();
-    $("#typeform").onsubmit = (e) => {
-      e.preventDefault();
-      if (session.answered) return next();
-      const r = check(inp.value, w, ansLang);
-      if (!r.ok && !inp.value.trim()) return;
-      submitType(r);
-    };
-    $("#giveup").onclick = () => { if (!session.answered) submitType({ ok: false, c: 0, note: "" }); };
-    if (ansLang === "vi") bindAccentBar(inp);
-    $("#key-hint").textContent = ansLang === "vi" ? "Enter: check / next · Tone buttons change the last word you typed" : "Enter: check / next";
-  }
-  function submitType(r) {
-    const s = session;
-    s.answered = true;
-    $("#answer").readOnly = true;
-    $("#answer").classList.add(r.ok ? "right" : "wrong");
-    record(s.w, { c: r.c, answerLang: s.dir === "vi-en" ? "en" : "vi" }); s.i++; updateTop();
-    feedback(r.ok, r.note);
-    $("#giveup").remove();
-  }
-  function accentBar() {
-    const tones = [["ngang", "a", 0], ["huyền", "à", 1], ["sắc", "á", 2], ["hỏi", "ả", 3], ["ngã", "ã", 4], ["nặng", "ạ", 5]];
-    const letters = ["ă", "â", "đ", "ê", "ô", "ơ", "ư"];
-    return `<div class="accent-bar">
-      <div>${letters.map((l) => `<button type="button" data-ins="${l}">${l}</button>`).join("")}</div>
-      <div>${tones.map(([n, ex, t]) => `<button type="button" data-tone="${t}" title="${n}">${ex}<small>${n}</small></button>`).join("")}</div>
-    </div>`;
-  }
-  function bindAccentBar(inp) {
-    $(".accent-bar").addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in input
-    $(".accent-bar").addEventListener("click", (e) => {
-      const ins = e.target.closest("[data-ins]"), tn = e.target.closest("[data-tone]");
-      if (inp.readOnly) return;
-      const pos = inp.selectionStart ?? inp.value.length;
-      if (ins) {
-        inp.value = inp.value.slice(0, pos) + ins.dataset.ins + inp.value.slice(pos);
-        inp.setSelectionRange(pos + 1, pos + 1);
-      } else if (tn) {
-        const before = inp.value.slice(0, pos), after = inp.value.slice(pos);
-        const m = before.match(/([^\s]+)$/);
-        if (!m) return;
-        const changed = applyTone(m[1], +tn.dataset.tone);
-        const nb = before.slice(0, before.length - m[1].length) + changed;
-        inp.value = nb + after; inp.setSelectionRange(nb.length, nb.length);
-      }
-      inp.focus();
-    });
-  }
-
-  // Tone hunter
-  function renderTone() {
-    const { w } = session;
-    const opts = shuffle([w.vi, ...toneVariants(w.vi, 3)]);
-    session.opts = opts.map((v) => (v === w.vi ? w : { id: null, vi: v }));
-    $("#stage").innerHTML = `
-      <div class="qcard">${tag(w)}
-        <div class="big">${esc(w.en)}</div>
-        <p class="muted">Which spelling has the right tones?</p>
-      </div>
-      <div class="options">${opts.map((o, i) => `<button class="opt vi" data-i="${i}"><kbd>${i + 1}</kbd>${esc(o)}</button>`).join("")}</div>
-      <div class="feedback" id="fb"></div>`;
-    $(".options").onclick = (e) => { const b = e.target.closest("[data-i]"); if (b) answerTone(+b.dataset.i); };
-    $("#key-hint").textContent = "1–4: choose · Enter: next";
-  }
-  function answerTone(i) {
-    const s = session;
-    if (s.answered || tooSoon()) return;
-    s.answered = true;
-    const ok = s.opts[i].id === s.w.id;
-    $$(".opt").forEach((b, j) => {
-      if (s.opts[j].id === s.w.id) b.classList.add("right"); else if (j === i) b.classList.add("wrong");
-      b.disabled = true;
-    });
-    record(s.w, { c: ok ? 1 : 0, options: s.opts.length, answerLang: "vi" }); s.i++; updateTop();
-    feedback(ok, "", true);
-  }
-
-  // Match pairs
-  function matchRound() {
-    const s = session;
-    if (!s) return;
-    if (!s.queue.length) return endSession(true);
-    const round = s.queue.splice(0, 6);
-    if (round.length < 2) { s.queue = []; return endSession(true); }
-    s.round = round; s.matched = 0; s.pick = null; s.errors = new Set();
-    s.roundStart = s.shownAt = Date.now();
-    const left = shuffle(round.slice()), right = shuffle(round.slice());
-    $("#stage").innerHTML = `
-      <div class="match-head"><span class="muted">Match each pair</span><span class="timer" id="timer">0.0s</span></div>
-      <div class="match">
-        <div class="col">${left.map((w) => `<button class="tile vi" data-id="${w.id}" data-side="vi">${esc(w.vi)}</button>`).join("")}</div>
-        <div class="col">${right.map((w) => `<button class="tile" data-id="${w.id}" data-side="en">${esc(w.en)}</button>`).join("")}</div>
-      </div>`;
-    updateTop();
-    if (s.timer) clearInterval(s.timer);
-    s.timer = setInterval(() => { const t = $("#timer"); if (t) t.textContent = ((Date.now() - s.roundStart) / 1000).toFixed(1) + "s"; }, 100);
-    $(".match").onclick = (e) => { const b = e.target.closest(".tile"); if (b && !b.disabled) pickTile(b); };
-    $("#key-hint").textContent = "Click a Vietnamese word, then its English meaning";
-  }
-  function pickTile(b) {
-    const s = session;
-    if (tooSoon()) return;
-    if (b.dataset.side === "vi") speak(entries.byId(b.dataset.id).vi);
-    if (!s.pick) { s.pick = b; b.classList.add("sel"); return; }
-    if (s.pick === b) { b.classList.remove("sel"); s.pick = null; return; }
-    if (s.pick.dataset.side === b.dataset.side) { s.pick.classList.remove("sel"); s.pick = b; b.classList.add("sel"); return; }
-    const a = s.pick; s.pick = null; a.classList.remove("sel");
-    const w = entries.byId(a.dataset.id);
-    if (a.dataset.id === b.dataset.id) {
-      [a, b].forEach((x) => { x.classList.add("done"); x.disabled = true; });
-      const left = s.round.length - s.matched;     // pairs still open, this one included: the last pair is a free pick
-      s.matched++; s.i++;
-      record(w, { c: s.errors.has(w.id) ? 0 : 1, options: left }); updateTop();
-      if (s.matched === s.round.length) setTimeout(matchRound, 600);
-    } else {
-      [a, b].forEach((x) => { x.classList.add("shake"); setTimeout(() => x.classList.remove("shake"), 400); });
-      s.errors.add(a.dataset.id); s.errors.add(b.dataset.id);
-    }
-  }
-
-  // ---------- games ----------
-  // Each game declares what kind of evidence its answers give (a task kind from SRS.CONFIG.kinds).
-  // The strength model only sees the kind and the credit, never the game, so new games need no new maths.
-  // To add a game: see "Adding a game" in CLAUDE.md.
-  function keyFlash(e) {
-    if (e.key === " " || e.key === "Enter") { e.preventDefault(); if (!$("#flip").classList.contains("flipped")) flipCard(); else rateFlash(2); }
-    if (["1", "2", "3", "4"].includes(e.key)) rateFlash(+e.key - 1);
-  }
-  const keyOptions = (answer) => (e) => {
-    if (["1", "2", "3", "4"].includes(e.key) && !session.answered) answer(+e.key - 1);
-    else if (e.key === "Enter" && session.answered) { e.preventDefault(); next(); }
-  };
-  function keyType(e) { if (e.key === "Enter" && session.answered) { e.preventDefault(); next(); } }
-  const GAMES = {
-    flash: { name: "Flashcards", icon: "🃏", kind: "reveal", skill: "meaning", render: renderFlash, onKey: keyFlash,
-      blurb: "Flip, then rate how well you knew it. Spaced repetition decides when you see it again." },
-    choice: { name: "Multiple choice", icon: "🎯", kind: "spot", skill: "meaning", render: renderChoice, onKey: keyOptions(answerChoice),
-      blurb: "Pick the right meaning from four. Distractors come from the same topic." },
-    type: { name: "Type it", icon: "⌨️", kind: "produce", skill: "meaning", render: renderType, onKey: keyType,
-      blurb: "Type the answer. Tones count — a toneless match is flagged as “check your tones”." },
-    tone: { name: "Tone hunter", icon: "🎵", kind: "spot", skill: "tone", render: renderTone, onKey: keyOptions(answerTone),
-      filterCards: (w) => toneVariants(w.vi, 3).length >= 3, noCards: "These words don't have enough tone variations — try other topics.",
-      blurb: "Same letters, different tones. Find the correctly-marked spelling." },
-    match: { name: "Match pairs", icon: "🧩", kind: "spot", skill: "meaning", start: matchRound,
-      blurb: "Race the clock to pair six Vietnamese words with their English meanings." },
-  };
-  $("#modes").innerHTML = Object.keys(GAMES).map((id) => {
-    const g = GAMES[id];
+  $("#modes").innerHTML = Object.keys(games.all()).map((id) => {
+    const g = games.get(id);
     return `<button class="mode" data-mode="${id}"><span class="mode-ico">${g.icon}</span><b>${esc(g.name)}</b>
       <span>${esc(g.blurb)}</span><em class="kind">${esc(SRS.CONFIG.kinds[g.kind].label)}</em></button>`;
   }).join("");
-  $("#modes").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) startSession(b.dataset.mode); });
+  $("#modes").addEventListener("click", (e) => { const b = e.target.closest("[data-mode]"); if (b) play.start(b.dataset.mode); });
 
   // ---------- keyboard ----------
   document.addEventListener("keydown", (e) => {
-    if (current.view !== "play" || !session || settingsOpen()) return;
+    if (current.view !== "play" || !play.current || settingsOpen()) return;
     const typing = e.target.tagName === "INPUT" && !e.target.readOnly;
-    if (e.key === "Escape") return endSession(true);
+    if (e.key === "Escape") return play.end(true);
     if (typing) return;
-    if ((e.key === "z" || e.key === "Z") && !e.ctrlKey && !e.metaKey) return undoLast();
-    if ((e.key === "s" || e.key === "S") && session.w) return speak(session.w.vi);
-    const g = GAMES[session.mode];
+    if ((e.key === "z" || e.key === "Z") && !e.ctrlKey && !e.metaKey) return play.undo();
+    if ((e.key === "s" || e.key === "S") && play.current.w) return speak(play.current.w.vi);
+    const g = games.get(play.current.mode);
     if (g.onKey) g.onKey(e);
   });
 
@@ -1192,7 +704,7 @@
         <div class="stack"><i class="m" style="width:${pc(n.mastered)}%"></i><i class="c" style="width:${pc(n.confident)}%"></i><i class="l" style="width:${pc(n.unconfident)}%"></i></div></div>`;
     }).join("") + `<div class="legend"><span><i class="m"></i>mastered (stable 30+ days)</span><span><i class="c"></i>confident (7+ days)</span><span><i class="l"></i>unconfident</span><span><i></i>new</span></div>`;
     const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (13 - i)); return d; });
-    const vals = days.map((d) => store.history[dayKey(d)] || 0);
+    const vals = days.map((d) => progress.reviewsOn(dayKey(d)));
     const max = Math.max(10, ...vals);
     renderDataStatus();
     $("#history").innerHTML = days.map((d, i) => `<div class="col" title="${d.toDateString()}: ${vals[i]} reviews">
@@ -1420,5 +932,5 @@
     if (!entries.levels().includes(settings.get("level")) && settings.get("level") !== "All") settings.set({ level: entries.levels()[0] }, { save: false });
     show("home");
   }
-  window.__hocTu = { check, grade, store, GAMES, undoLast, get session() { return session; }, daysSince: (vi) => { const w = entries.all().find((x) => x.vi === String(vi).normalize("NFC")); return w ? daysSince(w) : undefined; }, setDevOffset: (n) => DEV ? setDevOffset(n) : "open the app with ?dev first" }; // handy for debugging in the console
+  window.__hocTu = { check: HT.answers.check, grade: progress.grade, store, GAMES: games.all(), undoLast: play.undo, get session() { return play.current; }, daysSince: (vi) => { const w = entries.all().find((x) => x.vi === String(vi).normalize("NFC")); return w ? daysSince(w) : undefined; }, setDevOffset: (n) => DEV ? setDevOffset(n) : "open the app with ?dev first" }; // handy for debugging in the console
 })();
