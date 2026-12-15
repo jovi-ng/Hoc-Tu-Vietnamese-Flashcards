@@ -9,12 +9,12 @@ Long-term goal: an Obsidian-like app for language learning, with linked notes, c
 | Stage | Status |
 |---|---|
 | 1. Split `app.js` into modules | done (branch `modular-foundation`) |
-| 2. Meanings: permanent IDs, one word with several meanings, fairer questions | **next, not started** |
+| 2. Meanings: permanent IDs, date added, one word with several meanings, fairer questions | **next, not started**. First step: `vocab/ids.json` |
 | 3. Lexicon storage: IndexedDB, migration, backup format 4 | planned |
 | 4. Custom levels, custom words, `[[links]]`, relations | planned |
-| 5. Topic graph | planned |
+| 5. Topic graph: canvas of topics, filters, colours | planned |
 
-**Before working on a stage, read** `dev-notes/Foundation/Stage overview.md` (the promises P1–P12 between stages) and that stage's note. Game behaviour for meanings is in `dev-notes/Word Relationship Interactions.md`; the record shapes are in `docs/data-model-v2.md`. Features not built yet have notes in `dev-notes/In development/`. Update the stage's note and this table when one is finished.
+**Before working on a stage, read** `dev-notes/Foundation/Stage overview.md` (the promises P1–P13 between stages) and that stage's note. Game behaviour for meanings is in `dev-notes/Word Relationship Interactions.md`; the record shapes are in `docs/data-model-v2.md` (it doesn't have `added` or a topic's `color` yet: add them when stage 2 starts). Features not built yet have notes in `dev-notes/In development/`, including `Date added.md` and `Topic graph.md`. Update the stage's note and this table when one is finished.
 
 Decided with the user; don't reopen without a reason:
 - A lexicon is one learning direction. No swapping directions, and no third language inside a lexicon.
@@ -22,8 +22,12 @@ Decided with the user; don't reopen without a reason:
 - The spreadsheet is the starter deck. The user's own words are saved in the browser, never in the sheet.
 - A true answer that isn't the one asked for gets another try and isn't scored. In Type it, a word with no direct translation is turned around, with a label.
 - A level is a special tag, at most one per meaning; none is shown as "Undetermined". Topics form a tree, one per meaning.
+- Each meaning has an `added` day, set once and never changed by editing. Existing words have none and show as "Starter deck". Merging keeps the earliest date. Deck dates live in `vocab/ids.json`, not in IndexedDB or backups.
+- The same Added menu (Today, Last 7 days, Last 30 days, chosen dates) is used on the home page, in My Lexicon and in the graph, with one matching rule: `entries.addedIn()`.
+- Graph filters (date and level) hide words, never topics. A count of hidden words sits under the title, and the edit menu shows hidden words faded but still pickable.
+- Graph nodes are coloured dots when zoomed out, titles closer in, and list their words when the title is clicked. Only what's in view is drawn. One colour per topic, automatic or chosen, and lines blend from parent to child. With a filter on, dots with no matches are hollow and the rest fade relative to the topic with the most matches.
 
-**Until stage 2 creates `vocab/ids.json`, don't edit existing text in the spreadsheet:** a word's ID comes from its text, so any change orphans its progress and note. That includes the `(also "…")` and `;` rows.
+**Until stage 2 creates `vocab/ids.json`, don't edit existing text in the spreadsheet:** a word's ID comes from its text, so any change orphans its progress and note. That includes the `(also "…")` and `;` rows. New words are best added afterwards too, or they get no date.
 
 ## Layout
 - `vocab/Vietnamese_Vocabulary.xlsx`: source of truth for all words. Each sheet is a level (`1 · Basic`). Column A = Vietnamese, B = English. A row with only column A filled starts a topic (`Family (32)`).
