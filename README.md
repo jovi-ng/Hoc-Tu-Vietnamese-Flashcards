@@ -106,7 +106,9 @@ vocab/                  your spreadsheet (edit this)
 config.json             settings
 update.py               the one command
 tools/                  update.py's helpers (vocab.py reads the sheet, audio.py records)
-index.html, css/, js/   the game
+index.html, css/        the game's page and styling
+js/                     the game's code, one folder per part (games/, notes/, ui/…)
+docs/                   design documents
 data/words.js           generated word list (don't edit)
 data/audio.js, audio/   generated recordings (don't edit)
 ```

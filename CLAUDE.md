@@ -7,9 +7,32 @@ Static web app (plain HTML/CSS/JS, no framework, no build step) plus a Python up
 - `vocab/Vietnamese_Vocabulary.xlsx`: source of truth for all words. Each sheet is a level (`1 · Basic`). Column A = Vietnamese, B = English. A row with only column A filled starts a topic (`Family (32)`).
 - `update.py` + `tools/` (`config.py`, `vocab.py`, `audio.py`): rebuild `data/words.js` from the sheet and record audio for new words with VieNeu-TTS.
 - `config.json`: user settings (spreadsheet path, voice, audio on/off).
-- `index.html`, `css/style.css`, `js/tones.js` (tone-mark helpers), `js/srs.js` (word strength maths, no DOM), `js/app.js` (games, UI, storage).
+- `index.html`, `css/style.css`, `js/` (see Code structure).
+- `docs/data-model-v2.md`: the planned next data model (not built yet). Read it before changing how words or saved data are stored.
 - Generated, **never hand-edit**: `data/words.js`, `data/audio.js`, `audio/`.
 - `dev-notes/`: the developer's personal Obsidian vault (feature notes, test harness). Git-ignored; never commit it.
+
+## Code structure
+Plain `<script>` files. Each is one IIFE that adds its public functions to `window.HocTu` (`HocTu.progress = { … }`). **Each layer may only use the ones above it:**
+
+| Layer | Files |
+|---|---|
+| `js/core/` | `dom` ($, esc, toast), `dates`, `events` (on/emit), `storage` (localStorage), `state` (saved data, settings), `audio` |
+| `js/languages/` | `vi-tones` (tone-mark helpers) |
+| `js/lexicon/` | `entries` (the words, levels, topics) |
+| `js/learning/` | `srs` (strength maths, no DOM), `progress`, `selection` (which words to practise), `answers` (`check()`) |
+| `js/games/`, `js/notes/` | `registry`, `session`, one file per game · `notes`, `markdown`, `editor`, `note-window` |
+| `js/backup/` | `backup` (export, import, merge, reminders; no page code) |
+| `js/ui/` | `navigation`, `dialog`, `settings`, `keyboard`, `home`, `vocabulary-list` (My Lexicon), `stats`, `backup-panel` |
+| `js/app.js` | start-up only |
+
+- **One owner per kind of data:** progress and history → `learning/progress.js`, notes → `notes/notes.js`, settings and meta → `core/state.js`. Others call the owner's functions; `all()` is for reading only.
+- **Only `lexicon/entries.js`** reads `window.WORDS` or a word's `level`/`cat`. Use `entries.all()`, `levelOf(w)`, `topicOf(w)`, and don't keep copies.
+- **Only `core/storage.js`** knows the `hoc-tu-v1` key.
+- **Don't read saved data while a file loads.** It's empty until `app.js` calls `state.load()`. Adding event listeners is fine.
+- **A lower layer that needs something from a higher one emits an event** (`storage:failed`, `view:show`, `view:shown`, `note:saved`, `backup:exported`).
+- New file: add a `<script>` tag in `index.html`, inside its layer. New page: `nav.page(name, render)`.
+- Check with `python3 dev-notes/test-harness/check_structure.py`.
 
 ## Commands
 ```bash
@@ -24,15 +47,15 @@ The game must also work when `index.html` is opened directly (`file://`).
 ## Hard rules
 - **Keep `file://` working:** no `fetch()`, no ES modules (`import`/`export`), no build tools. Data is loaded with `<script>` tags that set `window.WORDS`, `window.WORDS_META` and `window.AUDIO`.
 - **No new runtime dependencies** in the browser. Google Fonts is the only external request, and the app must still work offline without it.
-- **Word IDs are stable hashes** of `vi|en` (`tools/vocab.py: word_id`). Progress in localStorage (`hoc-tu-v1`) is keyed by these IDs. Never switch to row-index IDs, and never change the hash without writing a migration in `app.js` (see `migrateNumericIds`).
+- **Word IDs are stable hashes** of `vi|en` (`tools/vocab.py: word_id`). Progress in localStorage (`hoc-tu-v1`) is keyed by these IDs. Never switch to row-index IDs, and never change the hash without writing a migration in `learning/progress.js` (see `migrateNumericIds`).
 - **Audio files are keyed by** `sha1(vietnamese text)[:12]` (`tools/audio.py`). `data/audio.js` maps Vietnamese text to a file name. Words without audio fall back to the browser `speechSynthesis` voice.
-- **Normalise Vietnamese strings to NFC.** Tone logic in `js/tones.js` works on NFD internally. Southern Vietnamese merges hỏi/ngã in speech, but spelling still distinguishes them.
+- **Normalise Vietnamese strings to NFC.** Tone logic in `js/languages/vi-tones.js` works on NFD internally. Southern Vietnamese merges hỏi/ngã in speech, but spelling still distinguishes them.
 - **User-facing text:** English UI; Vietnamese for praise and feedback ("Đúng rồi!").
 - **Escape anything from the spreadsheet** with `esc()` before inserting it into HTML. The same goes for user notes: `mdInline()` escapes first and only adds `<strong>`, `<em>` and `<mark>`.
 - **Notes are stored as raw Markdown** (Obsidian syntax), never as HTML. They're rendered only for display.
 
 ## Stored data
-localStorage key `hoc-tu-v1`, written by `save()` (which returns `false` when storage is full and shows a red banner):
+localStorage key `hoc-tu-v1`, written by `state.save()` (which returns `false` when storage is full; a red banner then appears):
 - `progress[id] = { s, box, due, seen, right, wrong, last, lapsed? }`, `history["YYYY-MM-DD"] = count`. `s` = stability in days (source of truth); `box` (0–7) is derived from it with `SRS.boxFor`. Old entries without `s` are migrated by `migrateStability()`.
 - `notes[id] = { text, updated }`. `text: ""` marks a deleted note and must be kept so merges don't bring it back. `normaliseNotes()` migrates old plain-string notes.
 - `meta = { lastBackup, since, snoozeUntil }` for backup reminders. Call `touch()` after any change the user would want backed up.
@@ -50,16 +73,17 @@ Backups (Progress → Your data) use `{ app: "hoc-tu", format: 3, exportedAt, pr
 ## Strength and games
 Strength is a forgetting-curve model (stability `s`, recall `R = 1/(1 + t/9s)`, due when `t = s`). Full reasoning and equations: `dev-notes/Reference/Strength and spaced repetition.md`; game registry: `dev-notes/Features/Game framework.md`.
 - **The model never knows game names.** Games declare a task kind (`spot` recognition, `reveal` self-rated recall, `build` assemble from pieces, `produce` type/say from nothing) and report a credit `c` from 0 to 1. Dots and classes (unconfident < 7 days ≤ confident < 30 days ≤ mastered) depend only on `s`.
-- **Adding a game:** add an entry to `GAMES` in `app.js` (`name, icon, blurb, kind, skill, render` or `start`, optional `onKey`, `filterCards`). The mode card is generated. Report each answer with `record(w, { c, options?, answerLang?, prompt? })`, never by writing `progress` directly. Use the shared scorers: `check()` for typed text, `ok ? 1 : 0` with `options` for choices, `SRS.CONFIG.ratingCredit[q]` for ratings. Guard answer handlers with `tooSoon()`. Nothing in `srs.js` should need to change.
+- **Adding a game:** create `js/games/<name>.js` that calls `HT.games.add(id, { … })`, and add its `<script>` tag (games appear on the home page in that order). Fields: (`name, icon, blurb, kind, skill, render` or `start`, optional `onKey`, `filterCards`). The mode card is generated. Use `HT.session` (`play.current`, `play.next()`, `play.feedback()`). Report each answer with `play.record(w, { c, options?, answerLang?, prompt? })`, never by writing `progress` directly. Use the shared scorers: `check()` for typed text, `ok ? 1 : 0` with `options` for choices, `SRS.CONFIG.ratingCredit[q]` for ratings. Guard answer handlers with `play.tooSoon()`. Nothing in `srs.js` should need to change.
 - **New kind of evidence?** Add it to `SRS.CONFIG.kinds` (weight, ceiling, first) rather than special-casing a game. Keep `adjust` for small per-game tweaks (clamped 0.8–1.2).
-- **Changing the point system:** edit numbers in `SRS.CONFIG` (`js/srs.js`) only. Then run `dev-notes/test-harness/s.html?step=unit` (update the expected values there) and re-run the simulation numbers in the dev note. Changing `intervals`, `confidentAt` or `masteredAt` moves everyone's dots and classes, but needs no data migration because they're derived from `s`. Changing the *stored shape* of `progress` needs a migration in `app.js`, a `readBackup()` update and a `BACKUP_FORMAT` bump.
+- **Changing the point system:** edit numbers in `SRS.CONFIG` (`js/learning/srs.js`) only. Then run `dev-notes/test-harness/s.html?step=unit` (update the expected values there) and re-run the simulation numbers in the dev note. Changing `intervals`, `confidentAt` or `masteredAt` moves everyone's dots and classes, but needs no data migration because they're derived from `s`. Changing the *stored shape* of `progress` needs a migration in `learning/progress.js`, a `readBackup()` update and a `BACKUP_FORMAT` bump.
 - **Type it near misses** are scored in `check()` with `TEXT_CREDIT` (hỏi/ngã swap, typo, tones, accents). Credit ≥ `SRS.CONFIG.passCredit` (0.5) counts as right; lower credit is a partial miss with a smaller loss. A one-letter slip that spells another word's real answer (`con cò` for `con bò`) is wrong, not a typo (`isOtherWord()`).
 - **Undo** (`Z`) restores the snapshot `grade()` returns; keep `grade()` the only writer of `progress` during play so undo stays correct.
 
 ## Settings menu
-The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `app.js`. To add a setting, add a field there (`key, type: select|toggle|range|button, label, hint?, options|min/max/step/fmt|run, disabled?(), apply?(value)`) and a default for the key in `load()`. No HTML is needed, and values in `store.settings` are included in backups automatically. Group new things into sections (e.g. Appearance, Your data). Dark mode should swap the CSS variables in `:root` rather than adding per-element rules. Test with `dev-notes/test-harness/set.html`.
+The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `js/ui/settings.js`. To add a setting, add a field there (`key, type: select|toggle|range|button, label, hint?, options|min/max/step/fmt|run, disabled?(), apply?(value)`) and a default for the key in `SETTINGS` (`js/core/state.js`). No HTML is needed, and values are read with `settings.get(key)`, changed with `settings.set({ … })`, and included in backups automatically. Group new things into sections (e.g. Appearance, Your data). Dark mode should swap the CSS variables in `:root` rather than adding per-element rules. Test with `dev-notes/test-harness/set.html`.
 
 ## Testing changes
+- **Any JS change:** `python3 dev-notes/test-harness/run_all.py .` runs every test page in headless Firefox (about 2 minutes). For a change that shouldn't alter behaviour, also compare with the old version: `git archive HEAD | tar x -C <old dir>`, link `audio` into it, then `run_all.py . --compare <old dir>` must report 0 differences.
 - Strength/game changes: run `dev-notes/test-harness/s.html` steps `unit`, `play`, `undo`, `browse`, `stats`, `backup`. It POSTs its PASS/FAIL log to `/log`, and `dev-notes/test-harness/logserver.py` saves it to a file, so you get text instead of screenshots (see `dev-notes/Reference/Testing.md`).
 - After JS/CSS edits: open the game, try every mode (Flashcards, Multiple choice, Type it, Tone hunter, Match pairs), the My Lexicon and Progress pages, and check the browser console for errors.
 - Open the app with `?dev` to get buttons that push the My Lexicon "Last review" counter forward (display only; offset stored in `hoc-tu-dev-offset`).
