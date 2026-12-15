@@ -3,31 +3,14 @@
 (function () {
   "use strict";
   const { stripTones, stripAll, toneVariants, applyTone, toneOf, shuffle } = window.Tones;
-  const SRS = window.SRS; // strength model, js/srs.js
-  const WORDS = window.WORDS || [];
-  const BY_ID = new Map(WORDS.map((w) => [w.id, w]));
-  const LEVELS = [...new Set(WORDS.map((w) => w.level))];
-  const DAY = 86400000;
+  const SRS = window.SRS;
+  const HT = window.HocTu, { $, $$, esc, plural, trapTab, toast } = HT.dom, { DAY, dayKey, today, calDay, fmtDate, daysAgo } = HT.dates;
+  const { state, settings, storage, events, entries } = HT, { save, touch } = state, { levelOf, topicOf, topicKey } = entries;
+  const { speak, speakBtn, sampleVoice } = HT.audio;
   const MAX_BOX = SRS.CONFIG.intervals.length - 1; // dots shown in My Lexicon (0–7)
-  const $ = (s, r = document) => r.querySelector(s);
-  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-
-  // ---------- storage ----------
-  const KEY = "hoc-tu-v1";
-  const store = load();
-  function load() {
-    let s = {};
-    try { s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* storage unavailable */ }
-    return {
-      progress: s.progress || {},          // id -> {s, box, due, seen, right, wrong, last, lapsed?} (see js/srs.js)
-      history: s.history || {},            // yyyy-mm-dd -> reviews
-      notes: normaliseNotes(s.notes, Date.now()), // id -> { text, updated }; text "" marks a deleted note (for merging)
-      meta: Object.assign({ lastBackup: 0, since: 0, snoozeUntil: 0 }, s.meta || {}), // backup reminders
-      settings: Object.assign({ level: LEVELS[0] || "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded", hiddenCols: [],
-        volume: 1, speed: 1, strengthView: "dots" }, s.settings || {}), // last line: settings menu (SETTINGS_MENU)
-    };
-  }
+  state.load({ level: entries.levels()[0] || "All" });
+  const store = state.data;
+  store.notes = normaliseNotes(store.notes, Date.now());
   // Notes used to be plain strings; now each is { text, updated } so backups can be merged by "newest wins".
   function normaliseNotes(raw, fallbackTime) {
     const out = {};
@@ -44,31 +27,16 @@
     const keys = Object.keys(store.progress);
     if (!keys.length || !keys.every((k) => /^\d{1,5}$/.test(k))) return;
     const moved = {};
-    keys.forEach((k) => { const w = WORDS[+k]; if (w) moved[w.id] = store.progress[k]; });
+    keys.forEach((k) => { const w = entries.atRow(+k); if (w) moved[w.id] = store.progress[k]; });
     store.progress = moved;
-    try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
+    storage.write(store);
   })();
   // Progress from before the stability model only had a Leitner box: give it a stability (due dates are kept).
   (function migrateStability() {
     let n = 0;
     Object.values(store.progress).forEach((p) => { if (p && !(p.s > 0)) { p.s = SRS.sFromBox(p.box); p.box = SRS.boxFor(p.s); n++; } });
-    if (n) try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) { /* ignore */ }
+    if (n) storage.write(store);
   })();
-  // Returns false when the browser refuses to save (usually storage full); a warning banner then stays up.
-  let saveFailed = false;
-  function save() {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(store));
-      if (saveFailed) { saveFailed = false; renderBackupBanner(); }
-      return true;
-    } catch (e) {
-      saveFailed = true; renderBackupBanner();
-      return false;
-    }
-  }
-  // Something changed that isn't in a backup yet: start the reminder clock.
-  function touch() { if (!store.meta.since) store.meta.since = Date.now(); }
-  const today = () => new Date().toLocaleDateString("en-CA"); // yyyy-mm-dd, local time
   const P = (id) => store.progress[id];
 
   // ---------- spaced repetition ----------
@@ -96,27 +64,16 @@
   function streak() {
     let n = 0;
     const d = new Date();
-    if (!store.history[d.toLocaleDateString("en-CA")]) d.setDate(d.getDate() - 1);
-    while (store.history[d.toLocaleDateString("en-CA")]) { n++; d.setDate(d.getDate() - 1); }
+    if (!store.history[dayKey(d)]) d.setDate(d.getDate() - 1);
+    while (store.history[dayKey(d)]) { n++; d.setDate(d.getDate() - 1); }
     return n;
   }
 
   // ---------- selection ----------
-  const catKey = (w) => w.level + "|" + w.cat;
-  function catsForLevel(level) {
-    const seen = new Map();
-    WORDS.forEach((w) => {
-      if (level !== "All" && w.level !== level) return;
-      const k = catKey(w);
-      if (!seen.has(k)) seen.set(k, { key: k, level: w.level, cat: w.cat, n: 0 });
-      seen.get(k).n++;
-    });
-    return [...seen.values()];
-  }
   function selectedWords() {
-    const s = store.settings;
+    const s = settings.all();
     const cats = s.cats ? new Set(s.cats) : null;
-    return WORDS.filter((w) => (s.level === "All" || w.level === s.level) && (!cats || cats.has(catKey(w))));
+    return entries.inLevel(s.level).filter((w) => !cats || cats.has(topicKey(w)));
   }
   function buildPool(words, size, pool) {
     const n = Number(size);
@@ -160,7 +117,7 @@
   const realAnswers = {};
   const bare = (s) => s.replace(/^(to|a|an|the)\s+/, "");
   function isOtherWord(x, lang) {
-    if (!realAnswers[lang]) realAnswers[lang] = new Set(WORDS.flatMap((w) => (lang === "en" ? englishAlts(w.en) : vietAlts(w.vi))));
+    if (!realAnswers[lang]) realAnswers[lang] = new Set(entries.all().flatMap((w) => (lang === "en" ? englishAlts(w.en) : vietAlts(w.vi))));
     return realAnswers[lang].has(x) || (lang === "en" && realAnswers[lang].has(bare(x)));
   }
   const pluralOnly = (a, b) => a + "s" === b || b + "s" === a; // friend / friends is still a near miss
@@ -200,43 +157,6 @@
   }
 
   // ---------- audio ----------
-  let viVoice = null, warnedVoice = false;
-  function pickVoice() {
-    if (!("speechSynthesis" in window)) return;
-    const vs = speechSynthesis.getVoices();
-    viVoice = vs.find((v) => /^vi/i.test(v.lang)) || null;
-  }
-  if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-  // Recorded audio (from scripts/generate_audio.py) comes first; the browser voice is the fallback.
-  const RECORDED = (window.AUDIO && window.AUDIO.files) || {};
-  const HAS_RECORDED = Object.keys(RECORDED).length > 0;
-  const player = new Audio();
-  function speak(text) {
-    const file = RECORDED[text];
-    if (file && store.settings.voice !== "browser") {
-      if ("speechSynthesis" in window) speechSynthesis.cancel();
-      player.pause();
-      player.src = "audio/" + encodeURIComponent(file);
-      player.currentTime = 0;
-      player.volume = store.settings.volume;
-      player.playbackRate = player.defaultPlaybackRate = store.settings.speed;
-      player.play().catch(() => speakBrowser(text));
-      return;
-    }
-    speakBrowser(text);
-  }
-  function speakBrowser(text) {
-    player.pause();
-    if (!("speechSynthesis" in window)) return toast("Speech isn't supported in this browser.");
-    if (!viVoice && !warnedVoice) { warnedVoice = true; toast("No Vietnamese voice found — install one in your OS settings for proper pronunciation."); }
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text.replace(/\([^)]*\)/g, ""));
-    u.lang = "vi-VN"; if (viVoice) u.voice = viVoice;
-    u.rate = 0.85 * store.settings.speed; u.volume = store.settings.volume;
-    speechSynthesis.speak(u);
-  }
-  const speakBtn = (text) => `<button class="speak" data-say="${esc(text)}" title="Listen (S)" aria-label="Listen">🔊</button>`;
-
   // ---------- navigation ----------
   function show(view) {
     $$(".view").forEach((v) => v.classList.toggle("active", v.id === "view-" + view));
@@ -258,23 +178,23 @@
 
   // ---------- home ----------
   function renderHome() {
-    const s = store.settings;
+    const s = settings.all();
     $("#streak span").textContent = streak();
-    const levels = ["All", ...LEVELS];
+    const levels = ["All", ...entries.levels()];
     $("#levels").innerHTML = levels.map((l) => {
-      const ws = l === "All" ? WORDS : WORDS.filter((w) => w.level === l);
+      const ws = entries.inLevel(l);
       const learned = ws.filter((w) => !isNew(w)).length;
       const pct = Math.round((learned / ws.length) * 100) || 0;
       return `<button class="level ${s.level === l ? "active" : ""}" data-level="${esc(l)}">
         <b>${esc(l === "All" ? "All levels" : l)}</b><span>${ws.length} words · ${pct}% seen</span>
         <i style="--p:${pct}%"></i></button>`;
     }).join("");
-    const cats = catsForLevel(s.level);
+    const cats = entries.topicsFor(s.level);
     const valid = new Set(cats.map((c) => c.key));
-    if (s.cats) s.cats = s.cats.filter((k) => valid.has(k));
+    if (s.cats) settings.set({ cats: s.cats.filter((k) => valid.has(k)) }, { save: false });
     const sel = s.cats ? new Set(s.cats) : null;
     $("#categories").innerHTML = cats.map((c) => {
-      const ws = WORDS.filter((w) => catKey(w) === c.key);
+      const ws = entries.all().filter((w) => topicKey(w) === c.key);
       const due = ws.filter(isDue).length;
       const on = !sel || sel.has(c.key);
       return `<button class="chip ${on ? "on" : ""}" data-cat="${esc(c.key)}">${esc(c.cat)}${s.level === "All" ? ` <em>${esc(c.level)}</em>` : ""}
@@ -282,49 +202,49 @@
     }).join("");
     const words = selectedWords();
     $("#cat-summary").textContent = sel ? `${sel.size} of ${cats.length} selected · ${words.length} words` : `all ${cats.length} · ${words.length} words`;
-    const meta = window.WORDS_META;
-    $("#hero-sub").textContent = `Pick a level and some topics, then choose a mode.` + (meta ? ` · ${WORDS.length} words, updated ${meta.built}` : "");
-    $("#due-count").textContent = WORDS.filter(isDue).length;
+    const meta = entries.info();
+    $("#hero-sub").textContent = `Pick a level and some topics, then choose a mode.` + (meta ? ` · ${entries.all().length} words, updated ${meta.built}` : "");
+    $("#due-count").textContent = entries.all().filter(isDue).length;
     $("#new-count").textContent = words.filter(isNew).length;
     $("#today-count").textContent = store.history[today()] || 0;
     $("#opt-direction").value = s.direction;
     $("#opt-size").value = s.size;
     $("#opt-pool").value = s.pool;
     $("#opt-audio").checked = s.audio;
-    $("#opt-voice").value = HAS_RECORDED ? s.voice : "browser";
-    $("#opt-voice").disabled = !HAS_RECORDED;
-    $("#opt-voice option[value=recorded]").textContent = HAS_RECORDED
-      ? `Recorded: ${window.AUDIO.voice || "VieNeu"} (${Object.keys(RECORDED).length} words)`
+    $("#opt-voice").value = HT.audio.hasRecorded ? s.voice : "browser";
+    $("#opt-voice").disabled = !HT.audio.hasRecorded;
+    $("#opt-voice option[value=recorded]").textContent = HT.audio.hasRecorded
+      ? `Recorded: ${HT.audio.recordedVoice} (${HT.audio.recordedCount} words)`
       : "Recorded (none yet, see README)";
   }
   $("#levels").addEventListener("click", (e) => {
     const b = e.target.closest("[data-level]"); if (!b) return;
-    store.settings.level = b.dataset.level; store.settings.cats = null; save(); renderHome();
+    settings.set({ level: b.dataset.level, cats: null }); renderHome();
   });
   $("#categories").addEventListener("click", (e) => {
     const b = e.target.closest("[data-cat]"); if (!b) return;
-    const s = store.settings;
-    const all = catsForLevel(s.level).map((c) => c.key);
+    const s = settings.all();
+    const all = entries.topicsFor(s.level).map((c) => c.key);
     let set = new Set(s.cats || all);
     // first click from "all selected" focuses that one topic
     if (!s.cats) set = new Set([b.dataset.cat]);
     else if (set.has(b.dataset.cat)) set.delete(b.dataset.cat); else set.add(b.dataset.cat);
-    s.cats = set.size === all.length || set.size === 0 ? null : [...set];
-    save(); renderHome();
+    settings.set({ cats: set.size === all.length || set.size === 0 ? null : [...set] });
+    renderHome();
   });
-  $("#cat-all").onclick = () => { store.settings.cats = null; save(); renderHome(); };
-  $("#cat-none").onclick = () => { store.settings.cats = []; save(); renderHome(); };
+  $("#cat-all").onclick = () => { settings.set({ cats: null }); renderHome(); };
+  $("#cat-none").onclick = () => { settings.set({ cats: [] }); renderHome(); };
   [["#opt-direction", "direction"], ["#opt-size", "size"], ["#opt-pool", "pool"]].forEach(([sel, k]) =>
-    $(sel).addEventListener("change", (e) => { store.settings[k] = e.target.value; save(); }));
-  $("#opt-audio").addEventListener("change", (e) => { store.settings.audio = e.target.checked; save(); });
-  $("#opt-voice").addEventListener("change", (e) => { store.settings.voice = e.target.value; save(); speak(Object.keys(RECORDED)[0] || "xin chào"); });
+    $(sel).addEventListener("change", (e) => { settings.set({ [k]: e.target.value }); }));
+  $("#opt-audio").addEventListener("change", (e) => { settings.set({ audio: e.target.checked }); });
+  $("#opt-voice").addEventListener("change", (e) => { settings.set({ voice: e.target.value }); sampleVoice(); });
 
   // ---------- session ----------
   let session = null;
   function startSession(mode, forcedCards) {
-    const s = store.settings;
+    const s = settings.all();
     const words = selectedWords();
-    if (store.settings.cats && store.settings.cats.length === 0) return toast("Pick at least one topic.");
+    if (s.cats && s.cats.length === 0) return toast("Pick at least one topic.");
     let cards = forcedCards || buildPool(words, s.size, s.pool);
     if (!cards.length) {
       if (s.pool === "smart" || s.pool === "review" || s.pool === "weak") {
@@ -374,7 +294,7 @@
     $("#score").textContent = `${s.right} / ${s.done}`;
   }
   function dirFor() {
-    const d = store.settings.direction;
+    const d = settings.get("direction");
     return d === "mix" ? (Math.random() < 0.5 ? "vi-en" : "en-vi") : d;
   }
   // Every game reports an answer here: o = { c (credit 0–1), options?, answerLang?, prompt? }.
@@ -417,9 +337,9 @@
     s.w = s.queue.shift(); s.dir = dirFor(); s.locked = false; s.answered = false; s.shownAt = Date.now();
     updateTop();
     GAMES[s.mode].render();
-    if (store.settings.audio && (s.dir === "vi-en" || s.mode === "tone") && s.mode !== "tone") speak(s.w.vi);
+    if (settings.get("audio") && (s.dir === "vi-en" || s.mode === "tone") && s.mode !== "tone") speak(s.w.vi);
   }
-  const tag = (w) => `<div class="card-tag">${esc(w.level)} · ${esc(w.cat)}</div>`;
+  const tag = (w) => `<div class="card-tag">${esc(levelOf(w))} · ${esc(topicOf(w))}</div>`;
 
   // Flashcards
   function renderFlash() {
@@ -447,7 +367,7 @@
     if (f.classList.contains("flipped")) {
       session.shownAt = Date.now();
       $("#rate").classList.remove("hidden");
-      if (store.settings.audio && session.dir === "en-vi") speak(session.w.vi);
+      if (settings.get("audio") && session.dir === "en-vi") speak(session.w.vi);
     }
   }
   function rateFlash(q) {
@@ -461,8 +381,8 @@
 
   // Multiple choice
   function distractors(w, n, field) {
-    const same = WORDS.filter((x) => x.cat === w.cat && x.id !== w.id && x[field] !== w[field]);
-    const lvl = WORDS.filter((x) => x.level === w.level && x.cat !== w.cat && x[field] !== w[field]);
+    const same = entries.all().filter((x) => topicOf(x) === topicOf(w) && x.id !== w.id && x[field] !== w[field]);
+    const lvl = entries.all().filter((x) => levelOf(x) === levelOf(w) && topicOf(x) !== topicOf(w) && x[field] !== w[field]);
     const picks = [], seen = new Set([norm(w[field])]);
     for (const x of shuffle(same).concat(shuffle(lvl))) {
       if (picks.length >= n) break;
@@ -507,7 +427,7 @@
       <div class="ans"><span class="vi">${esc(w.vi)}</span> ${speakBtn(w.vi)} = ${esc(w.en)}</div>
       <button class="primary" id="next">Next →</button></div>`;
     $("#next").onclick = next;
-    if (!ok || store.settings.audio || isTone) speak(w.vi);
+    if (!ok || settings.get("audio") || isTone) speak(w.vi);
     $("#next").focus();
   }
 
@@ -631,12 +551,12 @@
   function pickTile(b) {
     const s = session;
     if (tooSoon()) return;
-    if (b.dataset.side === "vi") speak(BY_ID.get(b.dataset.id).vi);
+    if (b.dataset.side === "vi") speak(entries.byId(b.dataset.id).vi);
     if (!s.pick) { s.pick = b; b.classList.add("sel"); return; }
     if (s.pick === b) { b.classList.remove("sel"); s.pick = null; return; }
     if (s.pick.dataset.side === b.dataset.side) { s.pick.classList.remove("sel"); s.pick = b; b.classList.add("sel"); return; }
     const a = s.pick; s.pick = null; a.classList.remove("sel");
-    const w = BY_ID.get(a.dataset.id);
+    const w = entries.byId(a.dataset.id);
     if (a.dataset.id === b.dataset.id) {
       [a, b].forEach((x) => { x.classList.add("done"); x.disabled = true; });
       const left = s.round.length - s.matched;     // pairs still open, this one included: the last pair is a free pick
@@ -703,8 +623,8 @@
   const SETTINGS_MENU = [
     { title: "Audio", fields: [
       { key: "voice", type: "select", label: "Voice",
-        options: () => [["recorded", HAS_RECORDED ? `Recorded: ${window.AUDIO.voice || "VieNeu"}` : "Recorded (none yet)"], ["browser", "Browser voice"]],
-        disabled: () => !HAS_RECORDED, apply: () => sampleVoice() },
+        options: () => [["recorded", HT.audio.hasRecorded ? `Recorded: ${HT.audio.recordedVoice}` : "Recorded (none yet)"], ["browser", "Browser voice"]],
+        disabled: () => !HT.audio.hasRecorded, apply: () => sampleVoice() },
       { key: "volume", type: "range", label: "Volume", min: 0, max: 1, step: 0.05, fmt: (v) => Math.round(v * 100) + "%" },
       { key: "speed", type: "range", label: "Speed", min: 0.5, max: 1.5, step: 0.05, fmt: (v) => v.toFixed(2) + "×",
         hint: "Recorded audio keeps its pitch when slowed down." },
@@ -718,10 +638,9 @@
         apply: () => { delete colFilter[4]; if (current.view === "browse") renderBrowse(); } },
     ] },
   ];
-  const sampleVoice = () => speak(Object.keys(RECORDED)[0] || "xin chào");
   const settingsOpen = () => !$("#settings-overlay").classList.contains("hidden");
   function settingField(f, si, fi) {
-    const id = `set-${si}-${fi}`, v = store.settings[f.key], dis = f.disabled && f.disabled() ? "disabled" : "";
+    const id = `set-${si}-${fi}`, v = settings.get(f.key), dis = f.disabled && f.disabled() ? "disabled" : "";
     const hint = f.hint ? `<small>${esc(f.hint)}</small>` : "";
     if (f.type === "button") return `<div class="set-field"><button class="secondary" data-set="${si}-${fi}">${esc(f.label)}</button></div>`;
     if (f.type === "toggle") return `<label class="set-field"><span class="set-row">${esc(f.label)}<input type="checkbox" id="${id}" data-set="${si}-${fi}" ${v ? "checked" : ""} ${dis} /></span>${hint}</label>`;
@@ -738,9 +657,9 @@
   const fieldOf = (el) => { const [si, fi] = el.dataset.set.split("-").map(Number); return SETTINGS_MENU[si].fields[fi]; };
   function setSetting(f, el, final) {
     const v = f.type === "toggle" ? el.checked : f.type === "range" ? +el.value : el.value;
-    store.settings[f.key] = v;
+    settings.set({ [f.key]: v }, { save: final });
     if (f.type === "range") el.parentElement.querySelector("output").textContent = f.fmt ? f.fmt(v) : v;
-    if (final) { save(); if (current.view === "home") renderHome(); }
+    if (final && current.view === "home") renderHome();
     if (f.apply) f.apply(v);
   }
   $("#settings-body").addEventListener("input", (e) => { if (e.target.type === "range") setSetting(fieldOf(e.target), e.target, false); });
@@ -778,7 +697,6 @@
   const DEV_KEY = "hoc-tu-dev-offset";
   let devOffset = 0;
   if (DEV) { try { devOffset = Math.max(0, parseInt(localStorage.getItem(DEV_KEY), 10) || 0); } catch (e) { /* ignore */ } }
-  const calDay = (t) => { const d = new Date(t); return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY); };
   function daysSince(w) {
     const p = P(w.id);
     if (!p || !p.last) return null;                     // never reviewed
@@ -813,7 +731,7 @@
   // ---------- range filters (Strength, Last review) ----------
   // Typed as "3" (exactly 3), "1-2" (1 to 2) or "6+" (6 or more). Strength counts the dots shown (0–7, new = 0),
   // or, with Settings → Word strength = raw score, the days of stability (new words have no value).
-  const rawStrength = () => store.settings.strengthView === "raw";
+  const rawStrength = () => settings.get("strengthView") === "raw";
   const COL_FILTERS = {
     4: { get label() { return rawStrength() ? "days stable" : "dots"; }, get hint() { return rawStrength() ? "e.g. 7-30" : "e.g. 3-4"; },
       value: (w) => (rawStrength() ? (P(w.id) ? P(w.id).s : null) : Math.max(0, strength(w))) },
@@ -834,7 +752,7 @@
   }
 
   function renderCols() {
-    const hidden = store.settings.hiddenCols || [];
+    const hidden = settings.get("hiddenCols") || [];
     $("#browse-cols").innerHTML = `<span class="muted small">Columns:</span>` + BROWSE_COLS.map((c, i) => {
       const chip = `<button class="chip ${hidden.includes(i) ? "" : "on"}" data-col="${i}" aria-pressed="${!hidden.includes(i)}">${esc(c)}</button>`;
       const f = COL_FILTERS[i];
@@ -866,9 +784,9 @@
     const plus = e.target.closest("[data-fcol]");
     if (plus) { const i = +plus.dataset.fcol; return toggleFilter(i, !(colFilter[i] && colFilter[i].open)); }
     const b = e.target.closest("[data-col]"); if (!b) return;
-    const i = +b.dataset.col, hidden = store.settings.hiddenCols || [];
-    store.settings.hiddenCols = hidden.includes(i) ? hidden.filter((x) => x !== i) : [...hidden, i];
-    save(); renderCols();
+    const i = +b.dataset.col, hidden = settings.get("hiddenCols") || [];
+    settings.set({ hiddenCols: hidden.includes(i) ? hidden.filter((x) => x !== i) : [...hidden, i] });
+    renderCols();
   });
   $("#browse-cols").addEventListener("input", (e) => {
     const inp = e.target.closest("[data-fin]"); if (!inp) return;
@@ -883,21 +801,21 @@
   function renderBrowse() {
     renderCols();
     renderDev();
-    $("#browse-filters").innerHTML = ["All", ...LEVELS].map((l) => `<button class="chip ${l === browseLevel ? "on" : ""}" data-bl="${esc(l)}">${esc(l)}</button>`).join("")
+    $("#browse-filters").innerHTML = ["All", ...entries.levels()].map((l) => `<button class="chip ${l === browseLevel ? "on" : ""}" data-bl="${esc(l)}">${esc(l)}</button>`).join("")
       + `<button class="chip" data-bl="__due">Due now</button><button class="chip" data-bl="__weak">Struggling</button>`;
     drawTable();
   }
   function drawTable() {
     const q = stripAll($("#search").value.trim().toLowerCase());
-    let rows = WORDS.filter((w) => browseLevel === "All" || w.level === browseLevel
+    let rows = entries.all().filter((w) => browseLevel === "All" || levelOf(w) === browseLevel
       || (browseLevel === "__due" && isDue(w)) || (browseLevel === "__weak" && P(w.id) && P(w.id).wrong > P(w.id).right / 2));
-    if (q) rows = rows.filter((w) => stripAll(w.vi.toLowerCase()).includes(q) || w.en.toLowerCase().includes(q) || w.cat.toLowerCase().includes(q));
+    if (q) rows = rows.filter((w) => stripAll(w.vi.toLowerCase()).includes(q) || w.en.toLowerCase().includes(q) || topicOf(w).toLowerCase().includes(q));
     const filters = activeFilters();
     filters.forEach(([f, [lo, hi]]) => { rows = rows.filter((w) => { const v = f.value(w); return v !== null && v >= lo && v <= hi; }); });
     $("#browse-count").textContent = `${rows.length} word${rows.length === 1 ? "" : "s"}${filters.length ? " (filtered)" : ""}`;
     const shown = rows.slice(0, 600);
     $("#browse-table tbody").innerHTML = shown.map((w) => {
-      return `<tr><td>${speakBtn(w.vi)}</td><td class="vi">${esc(w.vi)}</td><td>${esc(w.en)}</td><td class="muted small">${esc(w.level)} · ${esc(w.cat)}</td>
+      return `<tr><td>${speakBtn(w.vi)}</td><td class="vi">${esc(w.vi)}</td><td>${esc(w.en)}</td><td class="muted small">${esc(levelOf(w))} · ${esc(topicOf(w))}</td>
         <td>${strengthCell(w)}</td>${ageCell(w)}${noteCell(w)}</tr>`;
     }).join("") + (rows.length > shown.length ? `<tr><td colspan="7" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
   }
@@ -1200,7 +1118,7 @@
   }
   $("#browse-table").addEventListener("click", (e) => {
     const b = e.target.closest("[data-note]"); if (!b) return;
-    const w = BY_ID.get(b.dataset.note); if (w) openNote(w, b);
+    const w = entries.byId(b.dataset.note); if (w) openNote(w, b);
   });
   ed.root.addEventListener("notechange", () => {
     $("#note-status").textContent = noteDirty() ? "Unsaved changes" : "";
@@ -1234,15 +1152,6 @@
     }
     if (e.key === "Tab") trapTab(e, $(".note-window"));
   });
-  // Keep keyboard focus inside an open window.
-  function trapTab(e, box) {
-    const f = $$("button, input, select, textarea, [tabindex='0'], [contenteditable='true']", box).filter((el) => el.offsetParent !== null && !el.disabled);
-    if (!f.length) return;
-    const first = f[0], last = f[f.length - 1];
-    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-  }
-
   // Strength column: 7 dots, or the raw score (stability in days) when Settings → Word strength = raw.
   function strengthCell(w) {
     const cls = classOf(w), tip = esc(strengthTip(w));
@@ -1266,16 +1175,16 @@
 
   // ---------- stats ----------
   function renderStats() {
-    const seen = WORDS.filter((w) => !isNew(w));
+    const seen = entries.all().filter((w) => !isNew(w));
     const mastered = seen.filter((w) => classOf(w) === "mastered");
     const right = seen.reduce((a, w) => a + P(w.id).right, 0), tot = seen.reduce((a, w) => a + P(w.id).seen, 0);
     const tiles = [
-      [WORDS.length, "words in deck"], [seen.length, "words seen"], [mastered.length, "mastered"],
-      [tot ? Math.round((right / tot) * 100) + "%" : "–", "overall accuracy"], [streak() + " 🔥", "day streak"], [WORDS.filter(isDue).length, "due now"],
+      [entries.all().length, "words in deck"], [seen.length, "words seen"], [mastered.length, "mastered"],
+      [tot ? Math.round((right / tot) * 100) + "%" : "–", "overall accuracy"], [streak() + " 🔥", "day streak"], [entries.all().filter(isDue).length, "due now"],
     ];
     $("#stat-tiles").innerHTML = tiles.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
-    $("#level-bars").innerHTML = LEVELS.map((l) => {
-      const ws = WORDS.filter((w) => w.level === l);
+    $("#level-bars").innerHTML = entries.levels().map((l) => {
+      const ws = entries.inLevel(l);
       const n = { new: 0, unconfident: 0, confident: 0, mastered: 0 };
       ws.forEach((w) => n[classOf(w)]++);
       const pc = (x) => (x / ws.length) * 100;
@@ -1283,7 +1192,7 @@
         <div class="stack"><i class="m" style="width:${pc(n.mastered)}%"></i><i class="c" style="width:${pc(n.confident)}%"></i><i class="l" style="width:${pc(n.unconfident)}%"></i></div></div>`;
     }).join("") + `<div class="legend"><span><i class="m"></i>mastered (stable 30+ days)</span><span><i class="c"></i>confident (7+ days)</span><span><i class="l"></i>unconfident</span><span><i></i>new</span></div>`;
     const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - (13 - i)); return d; });
-    const vals = days.map((d) => store.history[d.toLocaleDateString("en-CA")] || 0);
+    const vals = days.map((d) => store.history[dayKey(d)] || 0);
     const max = Math.max(10, ...vals);
     renderDataStatus();
     $("#history").innerHTML = days.map((d, i) => `<div class="col" title="${d.toDateString()}: ${vals[i]} reviews">
@@ -1298,12 +1207,8 @@
   const BACKUP_EVERY = 7 * DAY;           // remind after a week of changes that aren't in a backup
   const SNOOZE = 2 * DAY;
   const STORAGE_BUDGET = 2500000;         // characters; a cautious estimate of the browser's ~5 MB localStorage limit
-  const storageUsed = () => { try { return (localStorage.getItem(KEY) || JSON.stringify(store)).length; } catch (e) { return JSON.stringify(store).length; } };
+  const storageUsed = () => storage.used(store);
   const storagePct = () => Math.min(100, (storageUsed() / STORAGE_BUDGET) * 100);
-  const fmtDate = (t) => new Date(t).toLocaleString("en-AU", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
-  const daysAgo = (t) => { const d = calDay(Date.now()) - calDay(t); return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`; };
-  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
-
   function download(name, text, type) {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -1316,8 +1221,8 @@
     const data = { app: "hoc-tu", format: BACKUP_FORMAT, exportedAt: new Date().toISOString(),
       progress: store.progress, history: store.history, notes: store.notes, settings: store.settings };
     download(`${prefix || "hoc-tu-backup"}-${fileStamp()}.json`, JSON.stringify(data, null, 1), "application/json");
-    Object.assign(store.meta, { lastBackup: Date.now(), since: 0, snoozeUntil: 0 });
-    save(); renderBackupBanner();
+    state.setMeta({ lastBackup: Date.now(), since: 0, snoozeUntil: 0 });
+    renderBackupBanner();
     if (current.view === "stats") renderDataStatus();
   }
 
@@ -1330,7 +1235,7 @@
     let raw = data.progress;
     const keys = Object.keys(raw);
     if (keys.length && keys.every((k) => /^\d{1,5}$/.test(k))) {           // very old backups keyed by row number
-      const moved = {}; keys.forEach((k) => { const w = WORDS[+k]; if (w) moved[w.id] = raw[k]; }); raw = moved;
+      const moved = {}; keys.forEach((k) => { const w = entries.atRow(+k); if (w) moved[w.id] = raw[k]; }); raw = moved;
     }
     const num = (x) => (Number.isFinite(+x) && +x >= 0 ? +x : 0);
     const progress = {};
@@ -1443,12 +1348,12 @@
   // Notes as one Markdown file for Obsidian: # level, ## topic, then a callout per word holding the note.
   $("#export-notes").onclick = () => {
     const tree = new Map(); let count = 0;
-    WORDS.forEach((w) => {
+    entries.all().forEach((w) => {
       const t = noteText(w.id); if (!t) return;
-      if (!tree.has(w.level)) tree.set(w.level, new Map());
-      const cats = tree.get(w.level);
-      if (!cats.has(w.cat)) cats.set(w.cat, []);
-      cats.get(w.cat).push(w); count++;
+      if (!tree.has(levelOf(w))) tree.set(levelOf(w), new Map());
+      const cats = tree.get(levelOf(w));
+      if (!cats.has(topicOf(w))) cats.set(topicOf(w), []);
+      cats.get(topicOf(w)).push(w); count++;
     });
     const orphans = noteCount() - count;                   // notes for words no longer in the spreadsheet
     if (!count) return toast("You don't have any notes yet. Add one from My Lexicon.");
@@ -1480,7 +1385,7 @@
   // Banner at the top of the app: save failed, storage nearly full, or a backup is due.
   function backupNeed() {
     const m = store.meta, now = Date.now();
-    if (saveFailed) return { kind: "fail" };
+    if (state.saveFailed) return { kind: "fail" };
     const pct = storagePct();
     if (pct >= 80 && now >= m.snoozeUntil) return { kind: "full", pct };
     if (m.since && now - m.since >= BACKUP_EVERY && now >= m.snoozeUntil) return { kind: "due" };
@@ -1500,25 +1405,20 @@
     el.innerHTML = `<span>${msg}</span><span class="row gap"><button class="primary" data-bk="export">Export backup</button>`
       + (need.kind === "fail" ? "" : `<button class="ghost" data-bk="later">Remind me later</button>`) + `</span>`;
   }
+  events.on("storage:failed", renderBackupBanner);
+  events.on("storage:ok", renderBackupBanner);
   $("#backup-banner").addEventListener("click", (e) => {
     const b = e.target.closest("[data-bk]"); if (!b) return;
     if (b.dataset.bk === "export") { exportBackup(); toast("Backup downloaded. Keep it somewhere safe."); }
-    else { store.meta.snoozeUntil = Date.now() + SNOOZE; save(); renderBackupBanner(); }
+    else { state.setMeta({ snoozeUntil: Date.now() + SNOOZE }); renderBackupBanner(); }
   });
 
-  // ---------- toast ----------
-  let toastT;
-  function toast(msg) {
-    const t = $("#toast"); t.textContent = msg; t.classList.add("show");
-    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 3200);
-  }
-
   // ---------- go ----------
-  if (!WORDS.length) {
+  if (!entries.all().length) {
     $("#app").innerHTML = `<div class="panel"><h2>No words loaded</h2><p>Run <code>python scripts/build_words.py your_file.xlsx</code> to create <code>data/words.js</code>.</p></div>`;
   } else {
-    if (!LEVELS.includes(store.settings.level) && store.settings.level !== "All") store.settings.level = LEVELS[0];
+    if (!entries.levels().includes(settings.get("level")) && settings.get("level") !== "All") settings.set({ level: entries.levels()[0] }, { save: false });
     show("home");
   }
-  window.__hocTu = { check, grade, store, GAMES, undoLast, get session() { return session; }, daysSince: (vi) => { const w = WORDS.find((x) => x.vi === String(vi).normalize("NFC")); return w ? daysSince(w) : undefined; }, setDevOffset: (n) => DEV ? setDevOffset(n) : "open the app with ?dev first" }; // handy for debugging in the console
+  window.__hocTu = { check, grade, store, GAMES, undoLast, get session() { return session; }, daysSince: (vi) => { const w = entries.all().find((x) => x.vi === String(vi).normalize("NFC")); return w ? daysSince(w) : undefined; }, setDevOffset: (n) => DEV ? setDevOffset(n) : "open the app with ?dev first" }; // handy for debugging in the console
 })();
