@@ -25,7 +25,7 @@
     </button>
   </header>
 
-  <!-- SETTINGS (drawer on the right; fields are built from SETTINGS_MENU in js/app.js) -->
+  <!-- SETTINGS (drawer on the right; fields are built from SETTINGS_MENU in js/ui/settings.js) -->
   <div class="drawer-overlay hidden" id="settings-overlay">
     <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <div class="drawer-head"><h2 id="settings-title">Settings</h2><button class="ghost" id="settings-close" aria-label="Close settings">✕</button></div>
@@ -101,7 +101,7 @@
         </div>
       </div>
 
-      <div class="modes" id="modes"></div><!-- built from GAMES in js/app.js -->
+      <div class="modes" id="modes"></div><!-- built from the games in js/games/ -->
     </section>
 
     <!-- PLAY -->
@@ -241,6 +241,15 @@
   <script src="js/notes/markdown.js"></script>
   <script src="js/notes/editor.js"></script>
   <script src="js/notes/note-window.js"></script>
+  <script src="js/backup/backup.js"></script>
+  <script src="js/ui/navigation.js"></script>
+  <script src="js/ui/dialog.js"></script>
+  <script src="js/ui/settings.js"></script>
+  <script src="js/ui/keyboard.js"></script>
+  <script src="js/ui/home.js"></script>
+  <script src="js/ui/vocabulary-list.js"></script>
+  <script src="js/ui/stats.js"></script>
+  <script src="js/ui/backup-panel.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

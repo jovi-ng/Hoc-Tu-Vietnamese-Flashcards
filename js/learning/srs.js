@@ -1,5 +1,5 @@
 /* Học Từ — word strength model (spaced repetition).
-   Pure functions, no DOM: app.js calls SRS.update() for every graded answer.
+   Pure functions, no DOM: learning/progress.js calls SRS.update() for every graded answer.
 
    Each word has a stability `s` in days: how long until the chance of recalling it drops to 90%.
    - Forgetting curve: R(t) = 1 / (1 + t / (9·s)), so R = 0.9 exactly when t = s. A word is due when t = s.
