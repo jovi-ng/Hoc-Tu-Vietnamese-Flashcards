@@ -3,6 +3,28 @@
 Flashcard game for learning Vietnamese (**Southern dialect**), built from a vocabulary spreadsheet.
 Static web app (plain HTML/CSS/JS, no framework, no build step) plus a Python updater.
 
+## Where the project is heading
+Long-term goal: an Obsidian-like app for language learning, with linked notes, custom words, a topic graph, and games drawn from the user's own lexicon. English → Vietnamese is the only focus for now.
+
+| Stage | Status |
+|---|---|
+| 1. Split `app.js` into modules | done (branch `modular-foundation`) |
+| 2. Meanings: permanent IDs, one word with several meanings, fairer questions | **next, not started** |
+| 3. Lexicon storage: IndexedDB, migration, backup format 4 | planned |
+| 4. Custom levels, custom words, `[[links]]`, relations | planned |
+| 5. Topic graph | planned |
+
+**Before working on a stage, read** `dev-notes/Foundation/Stage overview.md` (the promises P1–P12 between stages) and that stage's note. Game behaviour for meanings is in `dev-notes/Word Relationship Interactions.md`; the record shapes are in `docs/data-model-v2.md`. Features not built yet have notes in `dev-notes/In development/`. Update the stage's note and this table when one is finished.
+
+Decided with the user; don't reopen without a reason:
+- A lexicon is one learning direction. No swapping directions, and no third language inside a lexicon.
+- Strength belongs to a meaning. Notes belong to a word, and standalone pages are allowed.
+- The spreadsheet is the starter deck. The user's own words are saved in the browser, never in the sheet.
+- A true answer that isn't the one asked for gets another try and isn't scored. In Type it, a word with no direct translation is turned around, with a label.
+- A level is a special tag, at most one per meaning; none is shown as "Undetermined". Topics form a tree, one per meaning.
+
+**Until stage 2 creates `vocab/ids.json`, don't edit existing text in the spreadsheet:** a word's ID comes from its text, so any change orphans its progress and note. That includes the `(also "…")` and `;` rows.
+
 ## Layout
 - `vocab/Vietnamese_Vocabulary.xlsx`: source of truth for all words. Each sheet is a level (`1 · Basic`). Column A = Vietnamese, B = English. A row with only column A filled starts a topic (`Family (32)`).
 - `update.py` + `tools/` (`config.py`, `vocab.py`, `audio.py`): rebuild `data/words.js` from the sheet and record audio for new words with VieNeu-TTS.
@@ -57,18 +79,18 @@ The game must also work when `index.html` is opened directly (`file://`).
 ## Stored data
 localStorage key `hoc-tu-v1`, written by `state.save()` (which returns `false` when storage is full; a red banner then appears):
 - `progress[id] = { s, box, due, seen, right, wrong, last, lapsed? }`, `history["YYYY-MM-DD"] = count`. `s` = stability in days (source of truth); `box` (0–7) is derived from it with `SRS.boxFor`. Old entries without `s` are migrated by `migrateStability()`.
-- `notes[id] = { text, updated }`. `text: ""` marks a deleted note and must be kept so merges don't bring it back. `normaliseNotes()` migrates old plain-string notes.
+- `notes[id] = { text, updated }`. `text: ""` marks a deleted note and must be kept so merges don't bring it back. `notes.normalise()` migrates old plain-string notes.
 - `meta = { lastBackup, since, snoozeUntil }` for backup reminders. Call `touch()` after any change the user would want backed up.
 - `settings` (including `hiddenCols` for My Lexicon).
 
 Backups (Progress → Your data) use `{ app: "hoc-tu", format: 3, exportedAt, progress, history, notes, settings }` (format 3 added `s`/`lapsed`; format 2 still imports). If the shape changes, bump `BACKUP_FORMAT` and keep `readBackup()` able to read older files. Merge is "newest wins": per word by `last`, per note by `updated`, per day by the higher count.
 
-`http://localhost:8000` and `file://` are different origins with separate storage. Backups are the only way to move data between them.
+`http://localhost:8000` and `file://` are different origins with separate storage. Backups are the only way to move data between them. On `file://`, Firefox also keeps separate storage for each file path, so moving or renaming the project folder makes saved data seem to disappear: export a backup first.
 
 ## My Lexicon
 - Columns are listed in `BROWSE_COLS`. To add one, update the `<th>` in `index.html`, the row template in `drawTable()`, add a `#browse-table.hide-cN` CSS rule, and bump the `colspan` of the "Showing first 600" row.
 - Range filters (`+` in the Strength / Last review chips) are configured in `COL_FILTERS` and parsed by `parseRange()` (`3`, `1-2`, `6+`).
-- The note editor (`const ed`) is a home-made live Markdown editor on a `contenteditable` div. Each line is a `<div class="ln">` whose `textContent` must equal that source line exactly. Markers sit in `<span class="mk">` and show only on `.active` lines. Don't re-render during IME composition (Vietnamese Telex/VNI). It has its own undo stack.
+- The note editor (`js/notes/editor.js`) is a home-made live Markdown editor on a `contenteditable` div. Each line is a `<div class="ln">` whose `textContent` must equal that source line exactly. Markers sit in `<span class="mk">` and show only on `.active` lines. Don't re-render during IME composition (Vietnamese Telex/VNI). It has its own undo stack. `mdInline()` in `markdown.js` contains invisible private-use characters: edit around them, and never retype or copy the function by eye.
 
 ## Strength and games
 Strength is a forgetting-curve model (stability `s`, recall `R = 1/(1 + t/9s)`, due when `t = s`). Full reasoning and equations: `dev-notes/Reference/Strength and spaced repetition.md`; game registry: `dev-notes/Features/Game framework.md`.
