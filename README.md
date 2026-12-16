@@ -24,7 +24,7 @@ That's it. The script:
 - rebuilds the word list and tells you what changed (`+ 3 new words: xịn, đỉnh, …`, `+ new topic: Basic › Slang`),
 - warns about problems such as English with no Vietnamese, or duplicate rows,
 - records Southern audio for the **new words only**, and deletes audio for words you removed,
-- keeps your progress, because each word's ID comes from its Vietnamese + English text and not its row number.
+- keeps your progress, even when you reword a word, fix its spelling, or split one row into two. Each word has a permanent ID in `vocab/ids.json`, with the day it was added. **Keep that file with the spreadsheet** (commit both).
 
 Live Server reloads the game automatically when the word list changes.
 
@@ -39,7 +39,11 @@ Same layout as now:
 - **A row with only column A filled starts a new topic**, e.g. `Slang (12)`. The `(12)` count is optional and ignored, so you don't need to keep it accurate.
 - Blank rows are fine. Hidden sheets are skipped.
 
-Moving a word to another topic keeps its progress. Changing its Vietnamese or English counts as a new word.
+Moving a word to another topic keeps its progress, and so does changing its Vietnamese or its English (one at a time). If the script can't tell what a row used to be, it warns you and treats it as new.
+
+- **`/` separates interchangeable answers**: `rock / stone`. Any of them is accepted.
+- **Brackets hold an explanation**: `just (recently)`. A row with only brackets, like `(books)`, is a word with no direct translation.
+- **Give a separate meaning its own row**: đá = `rock / stone`, and đá = `to kick`.
 
 ## Settings: `config.json`
 ```json
@@ -93,7 +97,7 @@ In the game, **Settings → Voice** switches between your recordings and the bro
 |---|---|
 | 🃏 Flashcards | Flip, then rate it **Again / Hard / Good / Easy**. Spaced repetition (1, 3, 7, 14, 30, 60, 120 days) decides when it returns. |
 | 🎯 Multiple choice | Four options. Wrong answers come from the same topic. |
-| ⌨️ Type it | English accepts any one meaning. Vietnamese needs the right tones, and an on-screen bar adds ă â đ ê ô ơ ư and tone marks. |
+| ⌨️ Type it | English accepts any one translation. Answering with another meaning of the word gets another try. Vietnamese needs the right tones, and an on-screen bar adds ă â đ ê ô ơ ư and tone marks. |
 | 🎵 Tone hunter | Four spellings that differ only in tone marks. Pick the right one. |
 | 🧩 Match pairs | Match six Vietnamese and English pairs against the clock. |
 
@@ -102,7 +106,7 @@ Progress is saved in your browser. **Progress → Export** makes a backup.
 
 ## Files
 ```
-vocab/                  your spreadsheet (edit this)
+vocab/                  your spreadsheet (edit this), and ids.json (written by update.py: don't edit or delete)
 config.json             settings
 update.py               the one command
 tools/                  update.py's helpers (vocab.py reads the sheet, audio.py records)

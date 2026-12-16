@@ -1,8 +1,8 @@
 # Data model v2
 
-The design for how Học Từ will store words, notes and progress. **Not built yet:** the app still uses the single
-`hoc-tu-v1` object described in `CLAUDE.md`. Meanings come first (no change to saved data), then storage and migration,
-then custom words, levels, links and the topic graph.
+The design for how Học Từ will store words, notes and progress. **Partly built:** `data/words.js`
+and `vocab/ids.json` already have entries, meanings, tags and dates. Saved data still uses the single `hoc-tu-v1` object
+described in `CLAUDE.md`. Next come storage and migration, then custom words, levels, links and the topic graph.
 
 ## Lexicon
 A lexicon is one learning direction: an origin language you know and a language you're learning. It owns its vocabulary,
@@ -15,8 +15,8 @@ lexicon   { id: "en-vi", origin: "en", learning: "vi", settings }
 // Everything below belongs to one lexicon, so no record needs a language field.
 entry     { id, text: "đường", kind: "word" | "phrase", source: "deck" | "user" }
 meaning   { id, entryId, gloss: ["sugar"], explain: "", examples?: [{ text, translation? }], pos?,
-            level: tagId | null, topic: tagId | null, tags: [tagId] }
-tag       { id, kind: "level" | "topic" | "tag", name, parentId?, order?, movedTo? }
+            level: tagId | null, topic: tagId | null, tags: [tagId], added? }
+tag       { id, kind: "level" | "topic" | "tag", name, parentId?, order?, color?, movedTo? }
 relation  { id, from: meaningId, to: meaningId, type: "synonym" | "antonym" | "related" }
 page      { id, title, text }                      // Markdown. A word's page uses its entry ID; others are random.
 patch     { id, ...only what the user changed }    // the user's changes to a deck meaning or tag
@@ -27,6 +27,8 @@ history   { "YYYY-MM-DD": count }                  // same as v1
 User-owned records also carry `updated`, and `deleted` when removed, so "newest wins" merging keeps working.
 
 ## Rules
+- **`added` is the local day a record was created** ("2026-12-16"), set once and never changed by editing. Deck words take it from
+  `vocab/ids.json`; words from before the list existed have none ("Starter deck"). Joining two records keeps the earliest.
 - **Entry = one spelling. Meaning = one sense of it.** đá is one entry with two meanings: rock, and to kick.
 - **Progress belongs to a meaning.** Knowing one sense says nothing about another.
 - **`gloss` lists interchangeable answers**; the first is shown on cards. Test: if you know one, do you automatically know the
@@ -48,6 +50,7 @@ User-owned records also carry `updated`, and `deleted` when removed, so "newest 
 | None, or the row moved | same ID |
 | One old row and one new row with the same Vietnamese, or the same English | reworded: same ID |
 | One old row split into several with the same Vietnamese, each covering part of the old English | the first keeps the ID, the rest are new |
+| Several old rows joined into one that covers them all (an undone split) | the first one's ID |
 | Row deleted | the ID is remembered, in case the row returns |
 | Anything else | new ID and a warning |
 

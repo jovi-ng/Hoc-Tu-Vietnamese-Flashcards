@@ -9,12 +9,12 @@ Long-term goal: an Obsidian-like app for language learning, with linked notes, c
 | Stage | Status |
 |---|---|
 | 1. Split `app.js` into modules | done (branch `modular-foundation`) |
-| 2. Meanings: permanent IDs, date added, one word with several meanings, fairer questions | **next, not started**. First step: `vocab/ids.json` |
-| 3. Lexicon storage: IndexedDB, migration, backup format 4 | planned |
+| 2. Meanings: permanent IDs, date added, one word with several meanings, fairer questions | built (branch `meanings`); left: the user's review of the `(also "…")` and `;` rows |
+| 3. Lexicon storage: IndexedDB, migration, backup format 4 | **next, not started** |
 | 4. Custom levels, custom words, `[[links]]`, relations | planned |
 | 5. Topic graph: canvas of topics, filters, colours | planned |
 
-**Before working on a stage, read** `dev-notes/Foundation/Stage overview.md` (the promises P1–P13 between stages) and that stage's note. Game behaviour for meanings is in `dev-notes/Word Relationship Interactions.md`; the record shapes are in `docs/data-model-v2.md` (it doesn't have `added` or a topic's `color` yet: add them when stage 2 starts). Features not built yet have notes in `dev-notes/In development/`, including `Date added.md` and `Topic graph.md`. Update the stage's note and this table when one is finished.
+**Before working on a stage, read** `dev-notes/Foundation/Stage overview.md` (the promises P1–P13 between stages) and that stage's note. Game behaviour for meanings is in `dev-notes/Word Relationship Interactions.md`; the record shapes are in `docs/data-model-v2.md`. Features not built yet have notes in `dev-notes/In development/`, including `Date added.md` and `Topic graph.md`. Update the stage's note and this table when one is finished.
 
 Decided with the user; don't reopen without a reason:
 - A lexicon is one learning direction. No swapping directions, and no third language inside a lexicon.
@@ -27,14 +27,16 @@ Decided with the user; don't reopen without a reason:
 - Graph filters (date and level) hide words, never topics. A count of hidden words sits under the title, and the edit menu shows hidden words faded but still pickable.
 - Graph nodes are coloured dots when zoomed out, titles closer in, and list their words when the title is clicked. Only what's in view is drawn. One colour per topic, automatic or chosen, and lines blend from parent to child. With a filter on, dots with no matches are hollow and the rest fade relative to the topic with the most matches.
 
-**Until stage 2 creates `vocab/ids.json`, don't edit existing text in the spreadsheet:** a word's ID comes from its text, so any change orphans its progress and note. That includes the `(also "…")` and `;` rows. New words are best added afterwards too, or they get no date.
+**Editing the spreadsheet is safe**, as long as `update.py` runs after each round of edits and `vocab/ids.json` is committed with the sheet. `update.py` prints what it matched ("kept", "split", "joined", "renamed") and warns when it can't tell. Split a `;` row in one save, so both halves keep the old date.
 
 ## Layout
 - `vocab/Vietnamese_Vocabulary.xlsx`: source of truth for all words. Each sheet is a level (`1 · Basic`). Column A = Vietnamese, B = English. A row with only column A filled starts a topic (`Family (32)`).
-- `update.py` + `tools/` (`config.py`, `vocab.py`, `audio.py`): rebuild `data/words.js` from the sheet and record audio for new words with VieNeu-TTS.
+- `update.py` + `tools/` (`config.py`, `vocab.py`, `ids.py`, `glosses.py`, `audio.py`): rebuild `data/words.js` from the sheet and record audio for new words with VieNeu-TTS.
+- `vocab/ids.json`: permanent IDs of meanings, entries, levels and topics, and the day each word was added. Written by `update.py`; **never hand-edit, delete or rebuild it**.
+- `vocab/topics.json` (optional, doesn't exist yet): `{ "Fruits": "Food" }` gives a topic a parent.
 - `config.json`: user settings (spreadsheet path, voice, audio on/off).
 - `index.html`, `css/style.css`, `js/` (see Code structure).
-- `docs/data-model-v2.md`: the planned next data model (not built yet). Read it before changing how words or saved data are stored.
+- `docs/data-model-v2.md`: the data model (partly built). Read it before changing how words or saved data are stored.
 - Generated, **never hand-edit**: `data/words.js`, `data/audio.js`, `audio/`.
 - `dev-notes/`: the developer's personal Obsidian vault (feature notes, test harness). Git-ignored; never commit it.
 
@@ -45,15 +47,16 @@ Plain `<script>` files. Each is one IIFE that adds its public functions to `wind
 |---|---|
 | `js/core/` | `dom` ($, esc, toast), `dates`, `events` (on/emit), `storage` (localStorage), `state` (saved data, settings), `audio` |
 | `js/languages/` | `vi-tones` (tone-mark helpers) |
-| `js/lexicon/` | `entries` (the words, levels, topics) |
-| `js/learning/` | `srs` (strength maths, no DOM), `progress`, `selection` (which words to practise), `answers` (`check()`) |
+| `js/lexicon/` | `entries` (the words, levels, topics, dates), `meanings` (glosses, `label()`, `conflicts()`) |
+| `js/learning/` | `srs` (strength maths, no DOM), `progress`, `selection` (which words to practise), `answers` (`check()`), `questions` (`buildQuestion()`, `takeRound()`) |
 | `js/games/`, `js/notes/` | `registry`, `session`, one file per game · `notes`, `markdown`, `editor`, `note-window` |
 | `js/backup/` | `backup` (export, import, merge, reminders; no page code) |
-| `js/ui/` | `navigation`, `dialog`, `settings`, `keyboard`, `home`, `vocabulary-list` (My Lexicon), `stats`, `backup-panel` |
+| `js/ui/` | `navigation`, `dialog`, `settings`, `keyboard`, `added-filter`, `home`, `vocabulary-list` (My Lexicon), `stats`, `backup-panel` |
 | `js/app.js` | start-up only |
 
 - **One owner per kind of data:** progress and history → `learning/progress.js`, notes → `notes/notes.js`, settings and meta → `core/state.js`. Others call the owner's functions; `all()` is for reading only.
-- **Only `lexicon/entries.js`** reads `window.WORDS` or a word's `level`/`cat`. Use `entries.all()`, `levelOf(w)`, `topicOf(w)`, and don't keep copies.
+- **Only `lexicon/entries.js`** reads `window.WORDS`, `window.TAGS` or a word's `level`/`topic`/`added`. Use `entries.all()`, `levelOf(w)`/`topicOf(w)` (IDs), `levelName(w)`/`topicName(w)` (to show), `addedOn(w)`, `addedIn(w, filter)`, and don't keep copies.
+- **Anything worked out from the words** (lookups, caches) must be cleared on the `lexicon:changed` event.
 - **Only `core/storage.js`** knows the `hoc-tu-v1` key.
 - **Don't read saved data while a file loads.** It's empty until `app.js` calls `state.load()`. Adding event listeners is fine.
 - **A lower layer that needs something from a higher one emits an event** (`storage:failed`, `view:show`, `view:shown`, `note:saved`, `backup:exported`).
@@ -71,9 +74,9 @@ python -m http.server 8000         # serve the game at http://localhost:8000
 The game must also work when `index.html` is opened directly (`file://`).
 
 ## Hard rules
-- **Keep `file://` working:** no `fetch()`, no ES modules (`import`/`export`), no build tools. Data is loaded with `<script>` tags that set `window.WORDS`, `window.WORDS_META` and `window.AUDIO`.
+- **Keep `file://` working:** no `fetch()`, no ES modules (`import`/`export`), no build tools. Data is loaded with `<script>` tags that set `window.WORDS`, `window.TAGS`, `window.WORDS_META` and `window.AUDIO`.
 - **No new runtime dependencies** in the browser. Google Fonts is the only external request, and the app must still work offline without it.
-- **Word IDs are stable hashes** of `vi|en` (`tools/vocab.py: word_id`). Progress in localStorage (`hoc-tu-v1`) is keyed by these IDs. Never switch to row-index IDs, and never change the hash without writing a migration in `learning/progress.js` (see `migrateNumericIds`).
+- **IDs are permanent and looked up in `vocab/ids.json`, never calculated** (`tools/ids.py`). A word's `id` is its meaning's ID, and progress and notes are keyed by it. Old ones happen to be a hash of `vi|en`; new ones are random. Matching rules: `docs/data-model-v2.md`, tests: `dev-notes/test-harness/test_ids.py`.
 - **Audio files are keyed by** `sha1(vietnamese text)[:12]` (`tools/audio.py`). `data/audio.js` maps Vietnamese text to a file name. Words without audio fall back to the browser `speechSynthesis` voice.
 - **Normalise Vietnamese strings to NFC.** Tone logic in `js/languages/vi-tones.js` works on NFD internally. Southern Vietnamese merges hỏi/ngã in speech, but spelling still distinguishes them.
 - **User-facing text:** English UI; Vietnamese for praise and feedback ("Đúng rồi!").
@@ -98,11 +101,13 @@ Backups (Progress → Your data) use `{ app: "hoc-tu", format: 3, exportedAt, pr
 
 ## Strength and games
 Strength is a forgetting-curve model (stability `s`, recall `R = 1/(1 + t/9s)`, due when `t = s`). Full reasoning and equations: `dev-notes/Reference/Strength and spaced repetition.md`; game registry: `dev-notes/Features/Game framework.md`.
+- **Games never read the words themselves.** They show `play.current.q`, made by `buildQuestion(w, game, side)`: the prompt, any hint, the options, and a `notice` when the card was turned around. Draw it with `play.askHtml(q)` and `play.englishHtml(w)`. Match pairs uses `takeRound()`.
+- **A true answer is never marked wrong.** `check()` returns `again: true` for another meaning of the word, or another word for the same English: show the note, score nothing, let them retry.
 - **The model never knows game names.** Games declare a task kind (`spot` recognition, `reveal` self-rated recall, `build` assemble from pieces, `produce` type/say from nothing) and report a credit `c` from 0 to 1. Dots and classes (unconfident < 7 days ≤ confident < 30 days ≤ mastered) depend only on `s`.
-- **Adding a game:** create `js/games/<name>.js` that calls `HT.games.add(id, { … })`, and add its `<script>` tag (games appear on the home page in that order). Fields: (`name, icon, blurb, kind, skill, render` or `start`, optional `onKey`, `filterCards`). The mode card is generated. Use `HT.session` (`play.current`, `play.next()`, `play.feedback()`). Report each answer with `play.record(w, { c, options?, answerLang?, prompt? })`, never by writing `progress` directly. Use the shared scorers: `check()` for typed text, `ok ? 1 : 0` with `options` for choices, `SRS.CONFIG.ratingCredit[q]` for ratings. Guard answer handlers with `play.tooSoon()`. Nothing in `srs.js` should need to change.
+- **Adding a game:** create `js/games/<name>.js` that calls `HT.games.add(id, { … })`, and add its `<script>` tag (games appear on the home page in that order). Fields: (`name, icon, blurb, kind, format, skill, render` or `start`, optional `onKey`, `noCards`). `format` says which questions it needs: `flip`, `options`, `typed`, `tones`, `pairs`. The mode card is generated. Use `HT.session` (`play.current`, `play.next()`, `play.feedback()`). Report each answer with `play.record(w, { c, options?, answerLang?, prompt? })`, never by writing `progress` directly. Use the shared scorers: `check()` for typed text, `ok ? 1 : 0` with `options` for choices, `SRS.CONFIG.ratingCredit[q]` for ratings. Guard answer handlers with `play.tooSoon()`. Nothing in `srs.js` should need to change.
 - **New kind of evidence?** Add it to `SRS.CONFIG.kinds` (weight, ceiling, first) rather than special-casing a game. Keep `adjust` for small per-game tweaks (clamped 0.8–1.2).
 - **Changing the point system:** edit numbers in `SRS.CONFIG` (`js/learning/srs.js`) only. Then run `dev-notes/test-harness/s.html?step=unit` (update the expected values there) and re-run the simulation numbers in the dev note. Changing `intervals`, `confidentAt` or `masteredAt` moves everyone's dots and classes, but needs no data migration because they're derived from `s`. Changing the *stored shape* of `progress` needs a migration in `learning/progress.js`, a `readBackup()` update and a `BACKUP_FORMAT` bump.
-- **Type it near misses** are scored in `check()` with `TEXT_CREDIT` (hỏi/ngã swap, typo, tones, accents). Credit ≥ `SRS.CONFIG.passCredit` (0.5) counts as right; lower credit is a partial miss with a smaller loss. A one-letter slip that spells another word's real answer (`con cò` for `con bò`) is wrong, not a typo (`isOtherWord()`).
+- **Type it near misses** are scored in `check()` with `TEXT_CREDIT` (hỏi/ngã swap, typo, tones, accents). Credit ≥ `SRS.CONFIG.passCredit` (0.5) counts as right; lower credit is a partial miss with a smaller loss. A one-letter slip that spells another word's real answer (`con cò` for `con bò`) is wrong, not a typo (`isOtherWord()`). Order: right → true but not this one → different word → typo.
 - **Undo** (`Z`) restores the snapshot `grade()` returns; keep `grade()` the only writer of `progress` during play so undo stays correct.
 
 ## Settings menu
@@ -113,7 +118,8 @@ The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `js/ui/set
 - Strength/game changes: run `dev-notes/test-harness/s.html` steps `unit`, `play`, `undo`, `browse`, `stats`, `backup`. It POSTs its PASS/FAIL log to `/log`, and `dev-notes/test-harness/logserver.py` saves it to a file, so you get text instead of screenshots (see `dev-notes/Reference/Testing.md`).
 - After JS/CSS edits: open the game, try every mode (Flashcards, Multiple choice, Type it, Tone hunter, Match pairs), the My Lexicon and Progress pages, and check the browser console for errors.
 - Open the app with `?dev` to get buttons that push the My Lexicon "Last review" counter forward (display only; offset stored in `hoc-tu-dev-offset`).
+- Meanings, questions and the Added filter: `m.html` steps `rules` (every word in every game), `play`, `added`, `saved`.
 - For notes, also check: typing, Enter/Tab in lists, undo, paste, saving, the "Save your changes?" prompt, and typing with a Vietnamese input method.
 - No Node or Chrome here. Headless Firefox screenshots of scripted test pages work well: see `dev-notes/Reference/Testing.md` and `dev-notes/test-harness/`.
-- After Python edits: `python update.py --no-audio` should print "no changes" on an unchanged sheet.
+- After Python edits: `python update.py --no-audio` should print "no changes" on an unchanged sheet, and `python dev-notes/test-harness/test_ids.py` should report 0 failed.
 - Don't run a full audio recording (~30–60 min) unless asked. For audio tests use `--limit 5`.
