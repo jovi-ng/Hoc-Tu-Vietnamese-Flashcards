@@ -4,28 +4,30 @@ Flashcard game for learning Vietnamese (**Southern dialect**), built from a voca
 Static web app (plain HTML/CSS/JS, no framework, no build step) plus a Python updater.
 
 ## Where the project is heading
-Long-term goal: an Obsidian-like app for language learning, with linked notes, custom words, a topic graph, and games drawn from the user's own lexicon. English → Vietnamese is the only focus for now.
+Long-term goal: an Obsidian-like app for language learning, with linked notes, custom words, a topic graph, a graph of linked words, and games drawn from the user's own lexicon. English → Vietnamese is the only focus for now.
 
 | Stage | Status |
 |---|---|
 | 1. Split `app.js` into modules | done (branch `modular-foundation`) |
 | 2. Meanings: permanent IDs, date added, one word with several meanings, fairer questions | built (branch `meanings`); left: the user's review of the `(also "…")` and `;` rows |
 | 3. Lexicon storage: IndexedDB, migration, backup format 4 | done (branch `lexicon-storage`) |
-| 4. Custom levels, custom words, `[[links]]`, relations | **next, not started** |
+| 4. Custom levels, custom words, `[[links]]`, relations | **started** (branch `update-UI`): adding and editing meanings. Left: custom levels (4a), new words and examples (4b), `[[links]]` (4c), relations (4d), the Relations view (4e) |
 | 5. Topic graph: canvas of topics, filters, colours | planned |
 
-**Before working on a stage, read** `dev-notes/Foundation/Stage overview.md` (the promises P1–P13 between stages) and that stage's note. Game behaviour for meanings is in `dev-notes/Word Relationship Interactions.md`; the record shapes are in `docs/data-model-v2.md`. Features not built yet have notes in `dev-notes/In development/`, including `Date added.md` and `Topic graph.md`. Update the stage's note and this table when one is finished.
+**Before working on a stage, read** `dev-notes/Foundation/Stage overview.md` (the promises P1–P14 between stages) and that stage's note. Game behaviour for meanings is in `dev-notes/Word Relationship Interactions.md`; the record shapes are in `docs/data-model-v2.md`. Features not built yet have notes in `dev-notes/In development/`, including `Custom levels.md`, `Topic graph.md` and `Relation graph.md`. Update the stage's note and this table when one is finished.
 
 Decided with the user; don't reopen without a reason:
 - A lexicon is one learning direction. No swapping directions, and no third language inside a lexicon.
 - Strength belongs to a meaning. Notes belong to a word, and standalone pages are allowed.
-- The spreadsheet is the starter deck. The user's own words are saved in the browser, never in the sheet.
+- The spreadsheet is the starter deck. The user's own words and edits are saved in the browser, never in the sheet. Editing a deck meaning saves a patch on top, so later corrections in the sheet still arrive. Deck meanings can be edited or reset, not deleted.
 - A true answer that isn't the one asked for gets another try and isn't scored. In Type it, a word with no direct translation is turned around, with a label.
 - A level is a special tag, at most one per meaning; none is shown as "Undetermined". Topics form a tree, one per meaning.
 - Each meaning has an `added` day, set once and never changed by editing. Existing words have none and show as "Starter deck". Merging keeps the earliest date. Deck dates live in `vocab/ids.json`, not in IndexedDB or backups.
 - The same Added menu (Today, Last 7 days, Last 30 days, chosen dates) is used on the home page, in My Lexicon and in the graph, with one matching rule: `entries.addedIn()`.
 - Graph filters (date and level) hide words, never topics. A count of hidden words sits under the title, and the edit menu shows hidden words faded but still pickable.
 - Graph nodes are coloured dots when zoomed out, titles closer in, and list their words when the title is clicked. Only what's in view is drawn. One colour per topic, automatic or chosen, and lines blend from parent to child. With a filter on, dots with no matches are hollow and the rest fade relative to the topic with the most matches.
+- The relation graph shows word entries, not topics, and is separate from the topic graph. Its lines come from `[[links]]` in notes, read from the text and never saved. Synonyms and antonyms appear too, in another colour with a switch, and standalone pages have a different shape.
+- A note is read first. Editing it asks "Would you like to edit this note?", then opens a separate, nearly full-screen editor.
 
 **Editing the spreadsheet is safe**, as long as `update.py` runs after each round of edits and `vocab/ids.json` is committed with the sheet. `update.py` prints what it matched ("kept", "split", "joined", "renamed") and warns when it can't tell. Split a `;` row in one save, so both halves keep the old date.
 
@@ -47,19 +49,20 @@ Plain `<script>` files. Each is one IIFE that adds its public functions to `wind
 |---|---|
 | `js/core/` | `dom` ($, esc, toast), `dates`, `events` (on/emit), `storage` (IndexedDB), `state` (saved data in memory, settings), `audio` |
 | `js/languages/` | `vi-tones` (tone-mark helpers) |
-| `js/lexicon/` | `entries` (the words, levels, topics, dates), `meanings` (glosses, `label()`, `conflicts()`) |
+| `js/lexicon/` | `entries` (the words, levels, topics, dates), `meanings` (glosses, `label()`, `conflicts()`), `edits` (your own changes to meanings) |
 | `js/learning/` | `srs` (strength maths, no DOM), `progress`, `selection` (which words to practise), `answers` (`check()`), `questions` (`buildQuestion()`, `takeRound()`) |
 | `js/games/`, `js/notes/` | `registry`, `session`, one file per game · `notes`, `markdown`, `editor`, `note-window` |
 | `js/backup/` | `convert` (old format ↔ new), `records` (check and merge user records), `backup` (export, import, merge, reminders), `migration` (the move from localStorage). No page code. |
-| `js/ui/` | `navigation`, `dialog`, `settings`, `keyboard`, `added-filter`, `home`, `vocabulary-list` (My Lexicon), `stats`, `backup-panel` |
+| `js/ui/` | `navigation`, `dialog`, `settings`, `keyboard`, `added-filter`, `home`, `meaning-form`, `word-details` (strength, meaning cells, `openWord()`), `vocabulary-list` (My Lexicon), `stats`, `backup-panel` |
 | `js/app.js` | start-up only |
 
-- **One owner per kind of data:** progress and history → `learning/progress.js`, pages (notes) → `notes/notes.js`, settings and meta → `core/state.js`. Others call the owner's functions; `all()` is for reading only.
-- **Only `lexicon/entries.js`** reads `window.WORDS`, `window.TAGS` or a word's `level`/`topic`/`added`. Use `entries.all()`, `levelOf(w)`/`topicOf(w)` (IDs), `levelName(w)`/`topicName(w)` (to show), `addedOn(w)`, `addedIn(w, filter)`, and don't keep copies.
+- **One owner per kind of data:** progress and history → `learning/progress.js`, pages (notes) → `notes/notes.js`, your own meanings and patches → `lexicon/edits.js`, settings and meta → `core/state.js`. Others call the owner's functions; `all()` is for reading only.
+- **Only `lexicon/entries.js`** reads `window.WORDS`, `window.TAGS`, `window.REMOVED` or a word's `level`/`topic`/`added`. Use `entries.all()`, `levelOf(w)`/`topicOf(w)` (IDs), `levelName(w)`/`topicName(w)` (to show), `addedOn(w)`, `addedIn(w, filter)`, and don't keep copies.
+- **`entries.all()` is the sheet plus the user's changes**, rebuilt on `lexicon:changed`: `edits.js` patches deck meanings and adds new ones. `entries.inDeck(id)` is the sheet's own version. Don't mutate words. In selections, `"none"` (`levelKey`, `topicKey`) stands for Undetermined or No topic.
 - **Anything worked out from the words** (lookups, caches) must be cleared on the `lexicon:changed` event.
 - **Only `core/storage.js`** uses IndexedDB or knows the `hoc-tu-v1` key. Owners save with `state.put(store, id, value)`, `state.add()` (counts) and `state.replace()`. Memory changes at once; the returned promise says whether it was saved.
 - **Don't read saved data while a file loads.** It isn't there until `migration.start()` finishes in `app.js`, and the page is `inert` until then. Adding event listeners is fine.
-- **A lower layer that needs something from a higher one emits an event** (`storage:failed`, `state:reloaded`, `view:show`, `view:shown`, `note:saved`, `backup:exported`).
+- **A lower layer that needs something from a higher one emits an event** (`storage:failed`, `state:reloaded`, `view:show`, `view:shown`, `note:saved`, `note:closed`, `backup:exported`).
 - New file: add a `<script>` tag in `index.html`, inside its layer. New page: `nav.page(name, render)`.
 - Check with `python3 dev-notes/test-harness/check_structure.py`.
 
@@ -74,19 +77,19 @@ python -m http.server 8000         # serve the game at http://localhost:8000
 The game must also work when `index.html` is opened directly (`file://`).
 
 ## Hard rules
-- **Keep `file://` working:** no `fetch()`, no ES modules (`import`/`export`), no build tools. Data is loaded with `<script>` tags that set `window.WORDS`, `window.TAGS`, `window.WORDS_META` and `window.AUDIO`.
+- **Keep `file://` working:** no `fetch()`, no ES modules (`import`/`export`), no build tools. Data is loaded with `<script>` tags that set `window.WORDS`, `window.TAGS`, `window.REMOVED` (words no longer in the sheet), `window.WORDS_META` and `window.AUDIO`.
 - **No new runtime dependencies** in the browser. Google Fonts is the only external request, and the app must still work offline without it.
-- **IDs are permanent and looked up in `vocab/ids.json`, never calculated** (`tools/ids.py`). A word's `id` is its meaning's ID, and progress and notes are keyed by it. Old ones happen to be a hash of `vi|en`; new ones are random. Matching rules: `docs/data-model-v2.md`, tests: `dev-notes/test-harness/test_ids.py`.
+- **IDs are permanent and looked up in `vocab/ids.json`, never calculated** (`tools/ids.py`). A word's `id` is its meaning's ID, and progress is keyed by it. Notes are keyed by `entry`, which all meanings of a word share. Old IDs happen to be a hash of `vi|en`; new ones are random, and the user's own meanings start with `u`. Matching rules: `docs/data-model-v2.md`, tests: `dev-notes/test-harness/test_ids.py`.
 - **Audio files are keyed by** `sha1(vietnamese text)[:12]` (`tools/audio.py`). `data/audio.js` maps Vietnamese text to a file name. Words without audio fall back to the browser `speechSynthesis` voice.
 - **Normalise Vietnamese strings to NFC.** Tone logic in `js/languages/vi-tones.js` works on NFD internally. Southern Vietnamese merges hỏi/ngã in speech, but spelling still distinguishes them.
 - **User-facing text:** English UI; Vietnamese for praise and feedback ("Đúng rồi!").
-- **Escape anything from the spreadsheet** with `esc()` before inserting it into HTML. The same goes for user notes: `mdInline()` escapes first and only adds `<strong>`, `<em>` and `<mark>`.
+- **Escape anything from the spreadsheet** with `esc()` before inserting it into HTML. The same goes for meanings the user types, and for notes: `mdInline()` escapes first and only adds `<strong>`, `<em>` and `<mark>`.
 - **Notes are stored as raw Markdown** (Obsidian syntax), never as HTML. They're rendered only for display.
 
 ## Stored data
 Two IndexedDB databases, both read into memory at start-up (`state.data`). Only changed records are written.
 - `hoc-tu` → `settings`: whole-app settings (`volume, speed, voice, audio, hiddenCols, strengthView`).
-- `hoc-tu:en-vi` (one per lexicon) → `progress`, `history`, `pages`, `entries`, `meanings`, `relations`, `patches`, `tags`, `layout`, and `settings` (`level` and `cats` as tag IDs, `added, direction, size, pool`, and `meta` for backup reminders). Nothing creates `entries` to `layout` until stages 4 and 5, but storage and backups already handle them.
+- `hoc-tu:en-vi` (one per lexicon) → `progress`, `history`, `pages`, `entries`, `meanings`, `relations`, `patches`, `tags`, `layout`, and `settings` (`level` and `cats` as tag IDs, `added, direction, size, pool`, and `meta` for backup reminders). `meanings` and `patches` are written by `edits.js`. Nothing creates the other kinds yet, but storage and backups already handle them.
 - `_info` in each holds `ready` (set once the first fill is complete) and `version` (changes on every write, so other tabs notice).
 
 Shapes: `docs/data-model-v2.md`. Notes to remember:
@@ -104,6 +107,19 @@ Backups (Progress → Your data) use `{ app: "hoc-tu", format: 4, lexicon: "en-v
 `http://localhost:8000` and `file://` are different origins with separate storage. Backups are the only way to move data between them. On `file://`, Firefox also keeps separate storage for each file path, so moving or renaming the project folder makes saved data seem to disappear: export a backup first.
 
 **Live Server runs unfinished code on the user's real data:** their open tab reloads on every file save. Build anything that changes saved data in a copy of the project outside this folder, and copy it back once it's tested.
+
+## Entry window
+The pencil in My Lexicon calls `wordDetails.openWord(w)`. `data-view` on `#note-overlay` says what's showing:
+- `entry`: a cell per meaning, two to a row, then a `+` cell, then the **Page** and **Relations** buttons. The whole window scrolls, with the word on top.
+- `page`: the same, with the note below to read.
+- `edit`: only the editor. Saving or cancelling returns to reading.
+
+Keep in mind:
+- **`note-window.js` knows nothing about words.** It opens `{ id, title, subtitle, details }`, where `details` is ready-made HTML. Without `details` (a standalone page) the page opens straight away. `noteWindow.update()` refreshes the top without touching an open editor.
+- **`meaning-form.js` asks, `lexicon/edits.js` saves.** A new field on a meaning needs: `values()`, `clean()` and `edit()` in `edits.js`, `build()` and `patched()` in `entries.js`, `SHAPES` in `records.js`, and the form.
+- Glosses are typed one per line, because some contain commas.
+- Meanings can't be changed while `state.usingOld` is true: the old format has no place for them.
+- **Relations is only a button for now.** Plan: a list and a small graph in stage 4, the full graph in stage 5.
 
 ## My Lexicon
 - Columns are listed in `BROWSE_COLS`. To add one, update the `<th>` in `index.html`, the row template in `drawTable()`, add a `#browse-table.hide-cN` CSS rule, and bump the `colspan` of the "Showing first 600" row.
@@ -131,6 +147,7 @@ The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `js/ui/set
 - Open the app with `?dev` to get buttons that push the My Lexicon "Last review" counter forward (display only; offset stored in `hoc-tu-dev-offset`).
 - Meanings, questions and the Added filter: `m.html` steps `rules` (every word in every game), `play`, `added`, `saved`.
 - Storage, the move and backups: `d.html` steps `move`, `broken`, `tabs`, `backup`, `limit`. Test pages must wait for `__hocTu.ready`; `__hocTu.saved()` gives everything in the old format.
+- The entry window: `n.html` steps `entry` (views, notes, focus) and `meanings` (edit, add, reset, remove, layout, backup, restart). `n.html?step=look&word=đá&page=1` only opens it, for a screenshot.
 - For notes, also check: typing, Enter/Tab in lists, undo, paste, saving, the "Save your changes?" prompt, and typing with a Vietnamese input method.
 - No Node or Chrome here. Headless Firefox screenshots of scripted test pages work well: see `dev-notes/Reference/Testing.md` and `dev-notes/test-harness/`.
 - After Python edits: `python update.py --no-audio` should print "no changes" on an unchanged sheet, and `python dev-notes/test-harness/test_ids.py` should report 0 failed.
