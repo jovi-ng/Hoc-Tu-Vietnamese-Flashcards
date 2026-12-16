@@ -9,6 +9,7 @@
 
   async function start() {
     const happened = await HT.migration.start({ level: firstLevel });
+    if (state.data) events.emit("lexicon:changed");       // now your own changes to the words are known
     if (happened === "lost") stop("<h2>Your saved data couldn't be opened</h2><p>Nothing has been changed. Close other tabs with Học Từ, then reload this page. If it keeps happening, restart your browser.</p>");
     else if (!entries.all().length) stop("<h2>No words loaded</h2><p>Run <code>python update.py</code> to create <code>data/words.js</code>.</p>");
     else {

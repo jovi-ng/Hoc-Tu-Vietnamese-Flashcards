@@ -29,7 +29,7 @@
     entries: { text, kind: oneOf("word", "phrase"), source: oneOf("deck", "user") },
     meanings: { entryId: id, gloss: list(text), pos: text, ...word },
     relations: { from: id, to: id, type: oneOf("synonym", "antonym", "related") },
-    patches: { addGloss: list(text), ...word, ...tag },     // of a meaning, a level or a topic
+    patches: { addGloss: list(text), dropGloss: list(text), ...word, ...tag },     // of a meaning, a level or a topic
     tags: { kind: oneOf("level", "topic", "tag"), ...tag },
     layout: { x: number, y: number, open: (v) => (typeof v === "boolean" ? v : undefined) },
   };

@@ -181,15 +181,31 @@
     <div class="note-window" role="dialog" aria-modal="true" aria-labelledby="note-title">
       <div class="note-head">
         <div>
-          <p class="muted small">Your note for</p>
+          <p class="eyebrow" id="note-kind"></p>
           <h2 id="note-title"></h2>
-          <p class="muted" id="note-en"></p>
+          <p class="muted" id="note-subtitle"></p>
         </div>
         <button class="note-x" id="note-close" title="Close (Esc)" aria-label="Close">×</button>
       </div>
-      <p class="muted small md-hint">Formatting shows as you type, like Obsidian: <code># Heading</code> <code>**bold**</code> <code>*italic*</code> <code>==highlight==</code> <code>- list</code> <code>1. list</code> <code>---</code> · Tab nests a list item</p>
+      <ul class="meaning-cells" id="note-meanings" aria-label="Meanings"></ul>
+      <div class="entry-actions" id="note-actions">
+        <button class="entry-btn page" id="note-page" aria-expanded="false" aria-controls="note-read">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 11V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5M8 2.5v3M15 2.5v3M8 10h7M8 14h4M14.5 20.5l.6-2.6 4.6-4.6 2 2-4.6 4.6z"/></svg>
+          <span><b>Page</b><small id="note-peek"></small></span>
+        </button>
+        <button class="entry-btn relations" id="note-relations" aria-disabled="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="5" cy="19" r="2.5"/><circle cx="19" cy="19" r="2.5"/><path d="M12 7.5V12M5 16.5V12h14v4.5"/></svg>
+          <span><b>Relations</b><small>Words linked through your notes</small></span>
+          <em>Coming soon</em>
+        </button>
+      </div>
+      <div class="note-read" id="note-read">
+        <button class="ghost" id="note-edit"></button>
+        <div class="live" id="note-read-text" title="Click to edit"></div>
+      </div>
       <div id="note-text" class="live" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Note text"
         data-placeholder="Write anything that helps you remember this word: example sentences, mnemonics, how it differs from a similar word…"></div>
+      <p class="muted small md-hint">Formatting shows as you type, like Obsidian: <code># Heading</code> <code>**bold**</code> <code>*italic*</code> <code>==highlight==</code> <code>- list</code> <code>1. list</code> <code>---</code> · Tab nests a list item</p>
       <div class="note-foot">
         <span class="muted small" id="note-status"></span>
         <div class="row gap">
@@ -198,13 +214,42 @@
         </div>
       </div>
     </div>
+    <div class="confirm-window ask hidden" id="note-ask" role="alertdialog" aria-modal="true" aria-labelledby="note-ask-title" aria-describedby="note-ask-text">
+      <h3 id="note-ask-title"></h3>
+      <p class="muted small" id="note-ask-text"></p>
+      <div class="row gap wrap">
+        <button class="primary" id="ask-edit"></button>
+        <button class="ghost" id="ask-no">Not now</button>
+      </div>
+    </div>
     <div class="confirm-window hidden" id="note-confirm" role="alertdialog" aria-modal="true" aria-labelledby="note-confirm-title">
       <h3 id="note-confirm-title">Save your changes?</h3>
-      <p class="muted small">You edited this note. Do you want to save it before closing?</p>
+      <p class="muted small">You edited this note. Do you want to save it before leaving?</p>
       <div class="row gap wrap">
         <button class="primary" id="confirm-save">Save</button>
         <button class="danger" id="confirm-discard">Discard</button>
         <button class="ghost" id="confirm-back">Keep editing</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADD OR EDIT A MEANING (js/ui/meaning-form.js), on top of the entry window -->
+  <div class="overlay hidden" id="meaning-overlay">
+    <div class="confirm-window dlg meaning-form" role="dialog" aria-modal="true" aria-labelledby="mf-title">
+      <h3 id="mf-title"></h3>
+      <label><b>Gloss</b> <span class="muted small">translations, one per line; any of them is a right answer</span>
+        <textarea id="mf-gloss" rows="3" maxlength="500" spellcheck="false" placeholder="road&#10;street"></textarea></label>
+      <label><b>Explanation</b> <span class="muted small">optional; enough on its own if there's no translation</span>
+        <textarea id="mf-explain" rows="2" maxlength="300" placeholder="wide enough for cars"></textarea></label>
+      <div class="meaning-form-tags">
+        <label><b>Level</b><select id="mf-level"></select></label>
+        <label><b>Topic</b><select id="mf-topic"></select></label>
+      </div>
+      <p class="small" id="mf-status" role="status"></p>
+      <div class="row gap wrap">
+        <button class="primary" id="mf-save"></button>
+        <button class="ghost" id="mf-cancel">Cancel</button>
+        <button class="danger" id="mf-undo"></button>
       </div>
     </div>
   </div>
@@ -229,6 +274,7 @@
   <script src="js/languages/vi-tones.js"></script>
   <script src="js/lexicon/entries.js"></script>
   <script src="js/lexicon/meanings.js"></script>
+  <script src="js/lexicon/edits.js"></script>
   <script src="js/learning/srs.js"></script>
   <script src="js/learning/progress.js"></script>
   <script src="js/learning/selection.js"></script>
@@ -255,6 +301,8 @@
   <script src="js/ui/keyboard.js"></script>
   <script src="js/ui/added-filter.js"></script>
   <script src="js/ui/home.js"></script>
+  <script src="js/ui/meaning-form.js"></script>
+  <script src="js/ui/word-details.js"></script>
   <script src="js/ui/vocabulary-list.js"></script>
   <script src="js/ui/stats.js"></script>
   <script src="js/ui/backup-panel.js"></script>

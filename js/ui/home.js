@@ -5,9 +5,10 @@
   const { isNew, isDue, streak } = progress, { sampleVoice } = HT.audio, play = HT.session, SRS = window.SRS;
   const showAdded = HT.addedFilter.mount($("#opt-added"), { get: () => settings.get("added"), set: (added) => { settings.set({ added }); renderHome(); } });
   function renderHome() {
+    if (!entries.isLevel(settings.get("level"))) settings.set({ level: "All", cats: null }, { save: false }); // its last word moved away
     const s = settings.all(), level = s.level;
     $("#streak span").textContent = streak();
-    const levels = [{ id: "All", name: "All levels" }, ...entries.levels()];
+    const levels = [{ id: "All", name: "All levels" }, ...entries.levelChoices()];
     $("#levels").innerHTML = levels.map((l) => {
       const ws = entries.inLevel(l.id);
       const learned = ws.filter((w) => !isNew(w)).length;
@@ -21,7 +22,7 @@
     if (sel) settings.set({ cats: cats.filter((c) => sel.has(c.id)).map((c) => c.id) }, { save: false });
     const picked = cats.filter((c) => !sel || sel.has(c.id)).length;
     $("#categories").innerHTML = cats.map((c) => {
-      const due = entries.inLevel(level).filter((w) => entries.topicOf(w) === c.id && isDue(w)).length;
+      const due = entries.inLevel(level).filter((w) => entries.topicKey(w) === c.id && isDue(w)).length;
       const on = !sel || sel.has(c.id);
       return `<button class="chip ${on ? "on" : ""}" data-cat="${esc(c.id)}">${esc(c.name)}${s.level === "All" ? ` <em>${esc(c.level)}</em>` : ""}
         <span class="n">${c.n}</span>${due ? `<span class="due">${due}</span>` : ""}</button>`;

@@ -1,7 +1,8 @@
 # Data model v2
 
 How Học Từ stores words, notes and progress. **Built:** the deck (`data/words.js`, `vocab/ids.json`), the databases, the move
-from `hoc-tu-v1`, and backup format 4. Still to come: ways to make entries, meanings, relations and patches (stage 4), and the
+from `hoc-tu-v1`, and backup format 4. You can add meanings and edit deck ones (`js/lexicon/edits.js`).
+Still to come: ways to make entries, relations and tags (stage 4), and the
 topic graph (stage 5).
 
 ## Lexicon
@@ -19,7 +20,7 @@ meaning   { id, entryId, gloss: ["sugar"], explain: "", examples?: [{ text, tran
 tag       { id, kind: "level" | "topic" | "tag", name, parentId?, order?, color?, movedTo? }
 relation  { id, from: meaningId, to: meaningId, type: "synonym" | "antonym" | "related" }
 page      { id, text, title? }                     // Markdown. A word's page uses its entry ID and needs no title; others are random.
-patch     { id, addGloss?, explain?, examples?, level?, topic?, … }   // only what the user changed on a deck meaning or tag
+patch     { id, addGloss?, dropGloss?, explain?, examples?, level?, topic?, … }   // only what the user changed on a deck meaning or tag
 layout    { [topicId]: { x, y, open } }            // node positions in the topic graph
 progress  { [meaningId]: { s, box, due, seen, right, wrong, last, lapsed? } }   // same shape as v1
 history   { "YYYY-MM-DD": count }                  // same as v1

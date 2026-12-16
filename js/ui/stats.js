@@ -12,7 +12,7 @@
       [tot ? Math.round((right / tot) * 100) + "%" : "–", "overall accuracy"], [streak() + " 🔥", "day streak"], [entries.all().filter(isDue).length, "due now"],
     ];
     $("#stat-tiles").innerHTML = tiles.map(([v, l]) => `<div><b>${v}</b><span>${l}</span></div>`).join("");
-    $("#level-bars").innerHTML = entries.levels().map((l) => {
+    $("#level-bars").innerHTML = entries.levelChoices().map((l) => {
       const ws = entries.inLevel(l.id);
       const n = { new: 0, unconfident: 0, confident: 0, mastered: 0 };
       ws.forEach((w) => n[classOf(w)]++);

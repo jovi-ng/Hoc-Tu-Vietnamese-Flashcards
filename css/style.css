@@ -11,6 +11,8 @@
   --red-soft: #f8e1dc;
   --gold: #d99a1e;
   --gold-soft: #fbefd3;
+  --violet: #6a4bb0;
+  --violet-soft: #eee8f9;
   --radius: 16px;
   --shadow: 0 1px 2px rgba(31, 42, 36, .06), 0 8px 24px rgba(31, 42, 36, .07);
   font-family: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -252,14 +254,78 @@ body.modal-open { overflow: hidden; }
 .overlay { position: fixed; inset: 0; z-index: 40; background: rgba(15, 22, 18, .62); display: grid; place-items: center; padding: 4vh 4vw; animation: fade-in .18s ease; }
 .overlay.hidden { display: none; }
 @keyframes fade-in { from { opacity: 0; } }
-.note-window { width: min(1100px, 88vw); height: 84vh; background: var(--paper); border-radius: 22px; box-shadow: 0 20px 60px rgba(0,0,0,.35); display: flex; flex-direction: column; padding: 1.4rem 1.6rem; gap: 1rem; animation: pop .22s cubic-bezier(.2,.9,.3,1.2); }
+.note-window { width: min(1100px, 88vw); max-height: 88vh; background: var(--paper); border-radius: 22px; box-shadow: 0 20px 60px rgba(0,0,0,.35); display: flex; flex-direction: column; padding: 1.4rem 1.6rem; gap: 1rem; animation: pop .22s cubic-bezier(.2,.9,.3,1.2); }
 @keyframes pop { from { opacity: 0; transform: translateY(12px) scale(.97); } }
 .note-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
 .note-head p { margin: 0; }
 .note-head h2 { margin: .1rem 0; font-size: 1.8rem; color: var(--green); }
+/* the entry: a cell per meaning, then the Page and Relations buttons; the page opens below them */
+.eyebrow { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.meaning-cells { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; gap: .8rem; margin: 0; padding: 0; list-style: none; }
+.meaning-cell .note-edit { position: absolute; top: .6rem; right: .6rem; margin: 0; }
+.meaning-cell .eyebrow { padding-right: 2.2rem; }
+.meaning-add { width: 100%; height: 100%; min-height: 8rem; display: grid; place-content: center; justify-items: center; border: 2px dashed var(--line); border-radius: 14px; color: var(--muted); font-size: .9rem; font-weight: 600; transition: .12s; }
+.meaning-add span { font-size: 2.2rem; font-weight: 400; line-height: 1; }
+.meaning-add:hover, .meaning-add:focus-visible { border-color: var(--green-2); color: var(--green); background: var(--green-soft); }
+.meaning-form { width: min(520px, 92vw); max-height: 92vh; overflow: auto; }
+.meaning-form label { display: block; margin: .8rem 0 0; }
+.meaning-form :is(textarea, select) { display: block; width: 100%; margin-top: .25rem; padding: .55rem .7rem; border: 1.5px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font: inherit; resize: vertical; }
+.meaning-form :is(textarea, select):focus { outline: none; border-color: var(--green-2); box-shadow: 0 0 0 3px var(--green-soft); }
+.meaning-form-tags { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.meaning-form #mf-status { min-height: 1.3em; margin: .7rem 0; color: var(--red); }
+.meaning-form #mf-undo { margin-left: auto; }
+.meaning-form .hidden { display: none; }
+.meaning-cell { position: relative; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; padding: .8rem 1rem; }
+.meaning-cell p { margin: 0; }
+.meaning-main { font-size: 1.2rem; font-weight: 600; overflow-wrap: anywhere; }
+.meaning-cell dl { margin: .55rem 0 0; padding-top: .55rem; border-top: 1px solid var(--line); font-size: .88rem; display: grid; gap: .2rem; }
+.meaning-cell dl div { display: flex; gap: .5rem; }
+.meaning-cell dt { flex: none; width: 5.6rem; color: var(--muted); }
+.meaning-cell dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.meaning-cell dd .dots { margin-right: .35rem; }
+.entry-actions { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; flex: none; }
+.entry-btn { position: relative; display: flex; align-items: center; gap: .8rem; min-width: 0; padding: .9rem 1rem; border-radius: 14px; border: 1.5px solid transparent; text-align: left; transition: .12s; }
+.entry-btn svg { flex: none; }
+.entry-btn span { min-width: 0; flex: 1; }
+.entry-btn b { display: block; }
+.entry-btn small { display: block; color: var(--ink); opacity: .75; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.entry-btn em { flex: none; font-style: normal; font-size: .72rem; font-weight: 600; background: var(--paper); border-radius: 999px; padding: .1rem .55rem; }
+.entry-btn.page { background: var(--green-soft); color: var(--green); }
+.entry-btn.page:hover, .entry-btn.page:focus-visible { border-color: var(--green-2); }
+.entry-btn.relations { background: var(--violet-soft); color: var(--violet); }
+.entry-btn.relations:focus-visible { border-color: var(--violet); }
+.entry-btn[aria-disabled="true"] { cursor: default; }
+#note-overlay:not([data-view="edit"]) :is(#note-subtitle, .md-hint, #note-text, .note-foot) { display: none; }
+#note-overlay:not([data-view="page"]) .note-read { display: none; }
+[data-view="page"] .entry-btn { padding-block: .45rem; }
+[data-view="page"] .entry-btn small { display: none; }
+[data-view="page"] .entry-btn.page { border-color: var(--green-2); }
+/* reading the note: looks finished, no markers */
+.note-read { display: flex; flex-direction: column; align-items: flex-end; gap: .7rem; }
+#note-read-text { width: 100%; padding: 1rem 1.2rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; cursor: pointer; }
+#note-read-text:hover { border-color: var(--green-2); }
+#note-read-text p { margin: 0; }
+#note-read .mk { display: none; }
+#note-read .ghost { flex: none; border: 1.5px solid var(--line); }
+/* reading and meanings: the whole window scrolls, with the word staying on top */
+#note-overlay:not([data-view="edit"]) .note-window { display: block; overflow: auto; padding-top: 0; }
+#note-overlay:not([data-view="edit"]) .note-window > * + * { margin-top: 1rem; }
+#note-overlay:not([data-view="edit"]) .note-head { position: sticky; top: 0; z-index: 1; margin-inline: -1.6rem; padding: 1.2rem 1.6rem .7rem; background: var(--paper); }
+#note-overlay:not([data-view="edit"]) .note-head + * { margin-top: .2rem; }
+/* editing: the note fills most of the screen, in a column that's comfortable to read */
+#note-overlay[data-view="edit"] { padding: 2vh 2vw; }
+[data-view="edit"] .note-window { width: 96vw; height: 96vh; max-height: none; gap: .7rem; padding-block: 1rem; }
+[data-view="edit"] :is(.meaning-cells, .entry-actions) { display: none; }
+[data-view="edit"] .note-head h2 { display: inline; margin-right: .7rem; font-size: 1.4rem; }
+[data-view="edit"] #note-subtitle { display: inline; }
+[data-view="edit"] #note-text { padding: 1.6rem max(1.2rem, calc(50% - 24rem)); font-size: 1.12rem; line-height: 1.7; }
+[data-view="edit"] #note-text.empty::before { left: max(1.2rem, calc(50% - 24rem)); right: max(1.2rem, calc(50% - 24rem)); top: 1.6rem; }
+[data-view="edit"] .md-hint { margin: 0; text-align: center; }
+.confirm-window.ask { width: min(400px, 92vw); padding: 1.1rem 1.3rem; }
+.no-details :is(.meaning-cells, .entry-actions) { display: none; }
 .note-x { width: 38px; height: 38px; border-radius: 50%; font-size: 1.5rem; line-height: 1; color: var(--muted); flex: none; }
 .note-x:hover { background: var(--bg); color: var(--ink); }
-#note-text { position: relative; flex: 1; overflow: auto; padding: 1rem 1.2rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font-size: 1.05rem; line-height: 1.6; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; cursor: text; }
+#note-text { position: relative; flex: 1 1 0; min-height: 8rem; overflow: auto; padding: 1rem 1.2rem; border: 1.5px solid var(--line); border-radius: 14px; background: #fff; font-size: 1.05rem; line-height: 1.6; outline: none; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; cursor: text; }
 #note-text:focus { border-color: var(--green-2); box-shadow: 0 0 0 3px var(--green-soft); }
 #note-text.empty::before { content: attr(data-placeholder); position: absolute; left: 1.2rem; right: 1.2rem; top: 1rem; color: var(--muted); opacity: .75; pointer-events: none; }
 .note-foot { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
@@ -336,6 +402,13 @@ tr:hover td { background: #fbf8f0; }
 #toast.show { transform: translate(-50%, 0); opacity: 1; }
 
 @media (max-width: 640px) {
+  .note-window { width: 94vw; padding: 1rem; }
+  .meaning-cells { grid-template-columns: 1fr; grid-auto-rows: auto; }
+  .meaning-form-tags { grid-template-columns: 1fr; }
+  [data-view="edit"] .note-window { overflow: hidden; }
+  [data-view="edit"] .note-window > #note-text { flex: 1 1 0; padding: 1rem; }
+  [data-view="edit"] .md-hint { display: none; }
+  .entry-btn em { display: none; }
   .topbar { padding: .6rem .8rem; gap: .6rem; }
   .brand-text small, .streak { display: none; }
   .topnav button { padding: .4rem .6rem; font-size: .85rem; }

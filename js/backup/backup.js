@@ -98,9 +98,11 @@
   function applyMerge(b, plan) {
     progress.merge(b, plan.progress, plan.history);
     Object.keys(plan.records).forEach((s) => Object.keys(plan.records[s]).forEach((id) => { state.put(s, id, plan.records[s][id]); state.touch(); }));
+    events.emit("lexicon:changed");
   }
   function applyReplace(b) {
     state.replace(Object.assign({ progress: b.progress, history: b.history }, b.records)); // a backup from before notes existed leaves your notes alone
+    events.emit("lexicon:changed");
     settings.set(b.settings);
     state.setMeta({ since: 0, snoozeUntil: 0 }); // this device now matches the backup file
   }
