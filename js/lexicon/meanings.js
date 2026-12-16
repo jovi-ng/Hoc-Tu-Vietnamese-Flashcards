@@ -34,6 +34,7 @@
     const gloss = w.gloss && w.gloss.length ? w.gloss : w.gloss && w.explain ? [] : [textOf(w)];
     const whole = gloss.length === 1 && /[;(]/.test(gloss[0]);
     const list = whole ? gloss[0].split(/;(?![^(]*\))/).map((p) => part([p], inBrackets(p))) : [part(gloss, w.explain || "")];
+    if (!whole) englishAnswers(w).forEach((x) => list[0].answers.add(x)); // everything typing accepts: "not" for "right? / or not?"
     const out = { list, viet: vietAnswers(w) };
     cache.set(w, out);
     return out;
