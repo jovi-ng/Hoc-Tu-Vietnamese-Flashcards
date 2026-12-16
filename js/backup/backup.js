@@ -87,10 +87,11 @@
     const tree = new Map(); let count = 0;
     entries.all().forEach((w) => {
       const t = notes.text(w.id); if (!t) return;
-      if (!tree.has(entries.levelOf(w))) tree.set(entries.levelOf(w), new Map());
-      const cats = tree.get(entries.levelOf(w));
-      if (!cats.has(entries.topicOf(w))) cats.set(entries.topicOf(w), []);
-      cats.get(entries.topicOf(w)).push(w); count++;
+      const level = entries.levelName(w), topic = entries.topicName(w);
+      if (!tree.has(level)) tree.set(level, new Map());
+      const cats = tree.get(level);
+      if (!cats.has(topic)) cats.set(topic, []);
+      cats.get(topic).push(w); count++;
     });
     const orphans = notes.count() - count;                   // notes for words no longer in the spreadsheet
     if (!count) return { count, orphans };

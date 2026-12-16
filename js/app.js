@@ -6,14 +6,14 @@
   const HT = window.HocTu, { $ } = HT.dom, { state, settings, entries, progress, notes, games, nav, vocabulary } = HT;
   const levels = entries.levels();
 
-  state.load({ level: levels[0] || "All" });
+  state.load({ level: levels.length ? levels[0].name : "All" });
   notes.init();
   progress.init();
 
   if (!entries.all().length) {
-    $("#app").innerHTML = `<div class="panel"><h2>No words loaded</h2><p>Run <code>python scripts/build_words.py your_file.xlsx</code> to create <code>data/words.js</code>.</p></div>`;
+    $("#app").innerHTML = `<div class="panel"><h2>No words loaded</h2><p>Run <code>python update.py</code> to create <code>data/words.js</code>.</p></div>`;
   } else {
-    if (!levels.includes(settings.get("level")) && settings.get("level") !== "All") settings.set({ level: levels[0] }, { save: false });
+    if (!entries.savedLevel(settings.get("level"))) settings.set({ level: levels.length ? levels[0].name : "All" }, { save: false });
     nav.show("home");
   }
 

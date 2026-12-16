@@ -91,6 +91,7 @@
               <option value="all">Everything (shuffled)</option>
             </select>
           </label>
+          <div id="opt-added"></div><!-- built by js/ui/added-filter.js -->
           <label>Voice
             <select id="opt-voice">
               <option value="recorded">Recorded (VieNeu)</option>
@@ -142,11 +143,12 @@
         <input type="search" id="search" placeholder="Search Vietnamese or English (tones optional)…" />
       </div>
       <div class="row gap wrap" id="browse-filters"></div>
+      <div id="browse-added"></div>
       <div class="row gap wrap col-toggles" id="browse-cols"></div>
       <div class="row gap wrap dev-panel hidden" id="dev-panel"></div>
       <p class="muted small" id="browse-count"></p>
       <div class="table-wrap"><table id="browse-table">
-        <thead><tr><th></th><th>Vietnamese</th><th>English</th><th>Topic</th><th>Strength</th><th>Last review</th><th>Notes</th></tr></thead>
+        <thead><tr><th></th><th>Vietnamese</th><th>English</th><th>Topic</th><th>Strength</th><th>Last review</th><th>Notes</th><th>Added</th></tr></thead>
         <tbody></tbody>
       </table></div>
     </section>
@@ -226,10 +228,12 @@
   <script src="js/core/audio.js"></script>
   <script src="js/languages/vi-tones.js"></script>
   <script src="js/lexicon/entries.js"></script>
+  <script src="js/lexicon/meanings.js"></script>
   <script src="js/learning/srs.js"></script>
   <script src="js/learning/progress.js"></script>
   <script src="js/learning/selection.js"></script>
   <script src="js/learning/answers.js"></script>
+  <script src="js/learning/questions.js"></script>
   <script src="js/games/registry.js"></script>
   <script src="js/games/session.js"></script>
   <script src="js/games/flashcards.js"></script><!-- games appear on the home page in this order -->
@@ -246,6 +250,7 @@
   <script src="js/ui/dialog.js"></script>
   <script src="js/ui/settings.js"></script>
   <script src="js/ui/keyboard.js"></script>
+  <script src="js/ui/added-filter.js"></script>
   <script src="js/ui/home.js"></script>
   <script src="js/ui/vocabulary-list.js"></script>
   <script src="js/ui/stats.js"></script>

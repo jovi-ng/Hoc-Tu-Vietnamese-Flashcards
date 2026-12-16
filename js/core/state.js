@@ -5,7 +5,8 @@
   "use strict";
   const HT = window.HocTu, { storage, events } = HT;
   const SETTINGS = { level: "All", cats: null, direction: "vi-en", size: "20", pool: "smart", audio: false, voice: "recorded", hiddenCols: [],
-    volume: 1, speed: 1, strengthView: "dots" }; // last line: settings menu (ui/settings.js)
+    volume: 1, speed: 1, strengthView: "dots", // this line: settings menu (ui/settings.js)
+    added: { range: "any", from: "", to: "" } }; // home page's Added filter: see addedRange() in lexicon/entries.js
   let data = null, failed = false;
 
   // Called once by app.js before anything reads saved data.

@@ -4,13 +4,13 @@
   const HT = window.HocTu, { $, esc } = HT.dom, play = HT.session;
   const { settings } = HT, { speak, speakBtn } = HT.audio, SRS = window.SRS;
   function renderFlash() {
-    const { w, dir } = play.current;
-    const front = dir === "vi-en" ? `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}` : `<div class="big">${esc(w.en)}</div>`;
-    const back = dir === "vi-en" ? `<div class="big">${esc(w.en)}</div>` : `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}`;
+    const { w, dir, q } = play.current;
+    // The back shows only this meaning: the word's other meanings have their own cards.
+    const back = dir === "vi-en" ? play.englishHtml(w, true) : `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}`;
     $("#stage").innerHTML = `
       <div class="flip" id="flip" tabindex="0">
-        <div class="face front">${play.tag(w)}${front}<p class="tap">tap or press space to flip</p></div>
-        <div class="face back">${play.tag(w)}<div class="small-q">${esc(dir === "vi-en" ? w.vi : w.en)}</div>${back}</div>
+        <div class="face front">${play.tag(w)}${play.askHtml(q)}<p class="tap">tap or press space to flip</p></div>
+        <div class="face back">${play.tag(w)}<div class="small-q">${esc(q.ask.text)}</div>${back}</div>
       </div>
       <div class="rate hidden" id="rate">
         <button data-q="0" class="r0"><b>Again</b><span>1</span></button>
@@ -44,6 +44,6 @@
     if (["1", "2", "3", "4"].includes(e.key)) rateFlash(+e.key - 1);
   }
 
-  HT.games.add("flash", { name: "Flashcards", icon: "🃏", kind: "reveal", skill: "meaning", render: renderFlash, onKey: keyFlash,
+  HT.games.add("flash", { name: "Flashcards", icon: "🃏", kind: "reveal", format: "flip", skill: "meaning", render: renderFlash, onKey: keyFlash,
     blurb: "Flip, then rate how well you knew it. Spaced repetition decides when you see it again." });
 })();

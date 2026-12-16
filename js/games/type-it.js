@@ -2,14 +2,13 @@
 (function () {
   "use strict";
   const HT = window.HocTu, { $, esc } = HT.dom, play = HT.session;
-  const { check } = HT.answers, { speakBtn } = HT.audio, { applyTone } = window.Tones;
+  const { check } = HT.answers, { applyTone } = window.Tones;
   function renderType() {
-    const { w, dir } = play.current;
+    const { w, dir, q } = play.current;
     const ansLang = dir === "vi-en" ? "en" : "vi";
     $("#stage").innerHTML = `
-      <div class="qcard">${play.tag(w)}
-        ${dir === "vi-en" ? `<div class="big vi">${esc(w.vi)}</div>${speakBtn(w.vi)}` : `<div class="big">${esc(w.en)}</div>`}
-        <p class="muted">Type the ${ansLang === "en" ? "English" : "Vietnamese"}${ansLang === "en" ? " (any one meaning is fine)" : ""}</p>
+      <div class="qcard">${play.tag(w)}${play.askHtml(q)}
+        <p class="muted">Type the ${ansLang === "en" ? "English" : "Vietnamese"}${ansLang === "en" ? " (any one translation is fine)" : ""}</p>
       </div>
       <form class="typebox" id="typeform" autocomplete="off">
         <input id="answer" class="${ansLang === "vi" ? "vi" : ""}" placeholder="${ansLang === "vi" ? "Gõ tiếng Việt…" : "Type in English…"}" autocapitalize="off" spellcheck="false" />
@@ -25,11 +24,17 @@
       if (play.current.answered) return play.next();
       const r = check(inp.value, w, ansLang);
       if (!r.ok && !inp.value.trim()) return;
+      if (r.again) return tryAgain(r.note);
       submitType(r);
     };
     $("#giveup").onclick = () => { if (!play.current.answered) submitType({ ok: false, c: 0, note: "" }); };
     if (ansLang === "vi") bindAccentBar(inp);
     $("#key-hint").textContent = ansLang === "vi" ? "Enter: check / next · Tone buttons change the last word you typed" : "Enter: check / next";
+  }
+  // A true answer that this card doesn't want: say so and let them try again. Nothing is scored.
+  function tryAgain(note) {
+    $("#fb").innerHTML = `<div class="fb again"><b>Cũng đúng!</b><span>${esc(note)}</span></div>`;
+    $("#answer").select();
   }
   function submitType(r) {
     const s = play.current;
@@ -70,6 +75,6 @@
   }
   function keyType(e) { if (e.key === "Enter" && play.current.answered) { e.preventDefault(); play.next(); } }
 
-  HT.games.add("type", { name: "Type it", icon: "⌨️", kind: "produce", skill: "meaning", render: renderType, onKey: keyType,
+  HT.games.add("type", { name: "Type it", icon: "⌨️", kind: "produce", format: "typed", skill: "meaning", render: renderType, onKey: keyType,
     blurb: "Type the answer. Tones count — a toneless match is flagged as “check your tones”." });
 })();

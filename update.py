@@ -16,6 +16,7 @@ More options:
 Settings live in config.json (spreadsheet path, voice, audio on/off).
 """
 import argparse
+import copy
 import sys
 import time
 import zipfile
@@ -28,14 +29,22 @@ except Exception:
     pass
 
 from tools.config import load_config, save_config, spreadsheet_path, ROOT
-from tools.vocab import read_workbook, load_words_js, write_words_js, describe_changes
+from tools.ids import load_ids, save_ids, starter_ids, assign, today
+from tools.vocab import read_workbook, load_words_js, write_words_js, describe_changes, build_tags, load_parents
 from tools.audio import AudioGenerator, sync_audio
 
 
 def run_once(cfg, args, gen, should_stop=None):
     sheet = spreadsheet_path(cfg)
     print(f"\n[{time.strftime('%H:%M:%S')}] Reading {sheet.relative_to(ROOT) if sheet.is_relative_to(ROOT) else sheet}")
-    words, warnings = read_workbook(sheet)
+    rows, warnings = read_workbook(sheet)
+    words, ids = [], None
+    if rows:
+        # The first run starts the list from the words already in the game, so they keep their IDs and get no date.
+        ids = load_ids() or starter_ids(load_words_js())
+        before = copy.deepcopy(ids)
+        words, kept, unclear = assign(ids, rows, today() if ids["meanings"] else None)
+        warnings += unclear
     for w in warnings[:15]:
         print(f"  ! {w}")
     if len(warnings) > 15:
@@ -43,13 +52,14 @@ def run_once(cfg, args, gen, should_stop=None):
     if not words:
         return
 
-    old = load_words_js()
-    for line in describe_changes(old, words):
+    changes = describe_changes(before, words, ids) + kept
+    for line in changes or ["no changes"]:
         print(f"  {line}")
-    write_words_js(words, sheet)
-    levels = list(dict.fromkeys(w["level"] for w in words))
-    cats = len({(w["level"], w["cat"]) for w in words})
-    print(f"  Word list saved: {len(words)} words, {cats} topics, levels: {', '.join(levels)}")
+    tags = build_tags(words, ids, load_parents())
+    save_ids(ids)                                   # first, so a word can't be in the game without its ID being saved
+    write_words_js(words, tags, sheet)
+    levels = [t["name"] for t in tags if t["kind"] == "level"]
+    print(f"  Word list saved: {len(words)} words, {len(tags) - len(levels)} topics, levels: {', '.join(levels)}")
 
     if args.no_audio or not cfg.get("audio", True):
         print("  Audio skipped.")

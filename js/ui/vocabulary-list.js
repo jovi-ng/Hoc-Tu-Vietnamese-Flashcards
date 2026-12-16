@@ -1,12 +1,12 @@
 /* My Lexicon: the table of words, with search, filters, columns, strength, last review and notes. */
 (function () {
   "use strict";
-  const HT = window.HocTu, { $, $$, esc } = HT.dom, { DAY, calDay } = HT.dates, { settings, entries, progress, events, notes, nav } = HT;
-  const { get: P, isDue, strength, classOf } = progress, { levelOf, topicOf } = entries, { speakBtn } = HT.audio;
+  const HT = window.HocTu, { $, $$, esc } = HT.dom, { calDay, fmtDay } = HT.dates, { settings, entries, progress, events, notes, nav } = HT;
+  const { get: P, isDue, strength, classOf } = progress, { levelOf, levelName, topicName } = entries, { speakBtn } = HT.audio;
   const { stripAll } = window.Tones, SRS = window.SRS;
   const MAX_BOX = SRS.CONFIG.intervals.length - 1; // dots shown (0–7)
   let browseLevel = "All";
-  const BROWSE_COLS = ["Listen", "Vietnamese", "English", "Topic", "Strength", "Last review", "Notes"];
+  const BROWSE_COLS = ["Listen", "Vietnamese", "English", "Topic", "Strength", "Last review", "Notes", "Added"]; // hidden columns are saved by position, so new ones go last
 
   // ---------- days since last review ----------
   // Counted in calendar days (local time), so a word reviewed late last night shows "1 day" this morning.
@@ -116,10 +116,13 @@
     const inp = e.target.closest("[data-fin]");
     if (inp && e.key === "Escape") { toggleFilter(+inp.dataset.fin, false); $(`[data-fcol="${inp.dataset.fin}"]`).focus(); }
   });
+  let added = { range: "any" }; // like the other filters here, not remembered; the home page keeps its own
+  const showAdded = HT.addedFilter.mount($("#browse-added"), { get: () => added, set: (f) => { added = f; drawTable(); } });
   function renderBrowse() {
     renderCols();
+    showAdded();
     renderDev();
-    $("#browse-filters").innerHTML = ["All", ...entries.levels()].map((l) => `<button class="chip ${l === browseLevel ? "on" : ""}" data-bl="${esc(l)}">${esc(l)}</button>`).join("")
+    $("#browse-filters").innerHTML = [{ id: "All", name: "All" }, ...entries.levels()].map((l) => `<button class="chip ${l.id === browseLevel ? "on" : ""}" data-bl="${esc(l.id)}">${esc(l.name)}</button>`).join("")
       + `<button class="chip" data-bl="__due">Due now</button><button class="chip" data-bl="__weak">Struggling</button>`;
     drawTable();
   }
@@ -127,15 +130,17 @@
     const q = stripAll($("#search").value.trim().toLowerCase());
     let rows = entries.all().filter((w) => browseLevel === "All" || levelOf(w) === browseLevel
       || (browseLevel === "__due" && isDue(w)) || (browseLevel === "__weak" && P(w.id) && P(w.id).wrong > P(w.id).right / 2));
-    if (q) rows = rows.filter((w) => stripAll(w.vi.toLowerCase()).includes(q) || w.en.toLowerCase().includes(q) || topicOf(w).toLowerCase().includes(q));
+    if (q) rows = rows.filter((w) => stripAll(w.vi.toLowerCase()).includes(q) || w.en.toLowerCase().includes(q) || topicName(w).toLowerCase().includes(q));
     const filters = activeFilters();
     filters.forEach(([f, [lo, hi]]) => { rows = rows.filter((w) => { const v = f.value(w); return v !== null && v >= lo && v <= hi; }); });
-    $("#browse-count").textContent = `${rows.length} word${rows.length === 1 ? "" : "s"}${filters.length ? " (filtered)" : ""}`;
+    const when = HT.addedFilter.describe(added);
+    rows = rows.filter((w) => entries.addedIn(w, added));
+    $("#browse-count").textContent = `${rows.length} word${rows.length === 1 ? "" : "s"}${filters.length ? " (filtered)" : ""}${when ? " · " + when : ""}`;
     const shown = rows.slice(0, 600);
     $("#browse-table tbody").innerHTML = shown.map((w) => {
-      return `<tr><td>${speakBtn(w.vi)}</td><td class="vi">${esc(w.vi)}</td><td>${esc(w.en)}</td><td class="muted small">${esc(levelOf(w))} · ${esc(topicOf(w))}</td>
-        <td>${strengthCell(w)}</td>${ageCell(w)}${noteCell(w)}</tr>`;
-    }).join("") + (rows.length > shown.length ? `<tr><td colspan="7" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
+      return `<tr><td>${speakBtn(w.vi)}</td><td class="vi">${esc(w.vi)}</td><td>${esc(w.en)}</td><td class="muted small">${esc(levelName(w))} · ${esc(topicName(w))}</td>
+        <td>${strengthCell(w)}</td>${ageCell(w)}${noteCell(w)}<td class="muted small">${entries.addedOn(w) ? fmtDay(entries.addedOn(w)) : "Starter deck"}</td></tr>`;
+    }).join("") + (rows.length > shown.length ? `<tr><td colspan="8" class="muted small">Showing first 600 — search to narrow down.</td></tr>` : "");
   }
   $("#browse-filters").addEventListener("click", (e) => {
     const b = e.target.closest("[data-bl]"); if (!b) return;

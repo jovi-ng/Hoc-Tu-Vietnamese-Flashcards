@@ -1,12 +1,12 @@
-/* Which words to practise: the chosen level and topics, then due, new, weak… */
+/* Which words to practise: the chosen level, topics and Added filter, then due, new, weak… */
 (function () {
   "use strict";
-  const HT = window.HocTu, { settings, entries } = HT, { topicKey } = entries, { isNew, isDue, get: P } = HT.progress;
+  const HT = window.HocTu, { settings, entries } = HT, { isNew, isDue, get: P } = HT.progress;
   const { shuffle } = window.Tones, SRS = window.SRS;
   function selectedWords() {
     const s = settings.all();
-    const cats = s.cats ? new Set(s.cats) : null;
-    return entries.inLevel(s.level).filter((w) => !cats || cats.has(topicKey(w)));
+    const topics = s.cats ? entries.savedTopics(s.cats) : null;
+    return entries.inLevel(entries.savedLevel(s.level)).filter((w) => (!topics || topics.has(entries.topicOf(w))) && entries.addedIn(w, s.added));
   }
   function buildPool(words, size, pool) {
     const n = Number(size);
