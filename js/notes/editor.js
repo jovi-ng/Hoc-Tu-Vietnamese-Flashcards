@@ -81,7 +81,10 @@
     function normalise(kind) {
       const [s, e] = getSel();
       let text = getText();
-      if (text.length > NOTE_MAX) { if (hi >= 0) restore(hist[hi]); return; }
+      if (text.length > NOTE_MAX && hi >= 0 && text.length > hist[hi].text.length) { // too long: take back what was typed
+        const at = s - (text.length - hist[hi].text.length);
+        restore(hist[hi]); setSel(at, at); return;
+      }
       render(text); setSel(s, e);
       record(kind); changed();
     }
@@ -97,7 +100,7 @@
       setSelectionRange(a, b) { setSel(a, b); },
       setRangeText(rep, s, e, mode) {
         const t = getText(), next = t.slice(0, s) + rep + t.slice(e);
-        if (next.length > NOTE_MAX) return;
+        if (next.length > NOTE_MAX && next.length > t.length) return; // too long: only shortening is allowed
         render(next);
         if (mode === "select") setSel(s, s + rep.length); else setSel(s + rep.length, s + rep.length);
       },

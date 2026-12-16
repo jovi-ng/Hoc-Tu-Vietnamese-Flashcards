@@ -1,10 +1,10 @@
-/* The words, levels and topics. The only file that reads window.WORDS and window.TAGS, and the only one that knows how
+/* The words, levels and topics. The only file that reads window.WORDS, window.TAGS and window.REMOVED, and the only one that knows how
    levels, topics and dates are stored on a word. One word here is one meaning: đá (rock) and đá (to kick) are two, sharing an entry.
    Ask through these functions rather than keeping a copy, so words can change while the app runs later on. */
 (function () {
   "use strict";
   const HT = window.HocTu, { events } = HT, { today, dayBack } = HT.dates;
-  const WORDS = window.WORDS || [], TAGS = window.TAGS || [];
+  const WORDS = window.WORDS || [], TAGS = window.TAGS || [], REMOVED = window.REMOVED || [];
   let byId, byEntry, tags, levels;
   function index() {
     byId = new Map(WORDS.map((w) => [w.id, w]));
@@ -34,14 +34,24 @@
     });
     return [...seen.values()];
   }
-  // The home page selection is still saved by name ("Basic", "Basic|Food"), so older backups keep working.
-  const savedLevel = (saved) => (saved === "All" ? "All" : (levels.find((l) => l.name === saved) || {}).id || null);
-  const levelToSave = (id) => name(id, "All");
-  function savedTopics(saved) {
-    const wanted = new Set(saved.map((s) => s.slice(s.indexOf("|") + 1)));
-    return new Set(TAGS.filter((t) => t.kind === "topic" && wanted.has(t.name)).map((t) => t.id));
+  const isLevel = (id) => id === "All" || levels.some((l) => l.id === id);
+
+  // ---------- words and their pages ----------
+  // All meanings of a word share one page, and its ID is the entry's ID.
+  const pageOf = (w) => w.entry || w.id;
+  const wordsOn = (page) => byEntry.get(page) || [];
+  // The word a meaning ID belongs to, also when it's no longer in the spreadsheet. Undefined if it was never known.
+  const everKnown = (id) => byId.get(id) || REMOVED.find((w) => w.id === id);
+  const removedOn = (page) => REMOVED.find((w) => w.entry === page);
+
+  // ---------- selections saved by name ("Basic", "Basic|Food"), before they were saved by ID ----------
+  const levelNamed = (n) => (n === "All" ? "All" : (levels.find((l) => l.name === n) || {}).id || null);
+  function topicsNamed(saved) {
+    const wanted = new Set(saved.map((s) => String(s).slice(String(s).indexOf("|") + 1)));
+    return TAGS.filter((t) => t.kind === "topic" && wanted.has(t.name)).map((t) => t.id);
   }
-  const topicToSave = (t) => t.level + "|" + t.name; // t is from topicsFor()
+  const nameOfLevel = (id) => name(id, "All");
+  const namesOfTopics = (ids) => topicsFor("All").filter((t) => ids.includes(t.id)).map((t) => t.level + "|" + t.name);
 
   // ---------- date added ----------
   const addedOn = (w) => w.added || null; // "2026-12-16", or null for the starter deck
@@ -71,7 +81,7 @@
     levels: () => levels, // [{ id, name }]
     info: () => window.WORDS_META, // { lexicon, source, built, count }
     levelOf, topicOf, levelName, topicName, parentOf, topicsFor, inLevel,
-    savedLevel, levelToSave, savedTopics, topicToSave,
+    isLevel, pageOf, wordsOn, everKnown, removedOn, levelNamed, topicsNamed, nameOfLevel, namesOfTopics,
     addedOn, addedRange, addedIn,
   };
 })();

@@ -57,7 +57,7 @@ def run_once(cfg, args, gen, should_stop=None):
         print(f"  {line}")
     tags = build_tags(words, ids, load_parents())
     save_ids(ids)                                   # first, so a word can't be in the game without its ID being saved
-    write_words_js(words, tags, sheet)
+    write_words_js(words, tags, ids, sheet)
     levels = [t["name"] for t in tags if t["kind"] == "level"]
     print(f"  Word list saved: {len(words)} words, {len(tags) - len(levels)} topics, levels: {', '.join(levels)}")
 

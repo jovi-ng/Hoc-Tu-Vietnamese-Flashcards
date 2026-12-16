@@ -1,8 +1,8 @@
 # Data model v2
 
-The design for how Học Từ will store words, notes and progress. **Partly built:** `data/words.js`
-and `vocab/ids.json` already have entries, meanings, tags and dates. Saved data still uses the single `hoc-tu-v1` object
-described in `CLAUDE.md`. Next come storage and migration, then custom words, levels, links and the topic graph.
+How Học Từ stores words, notes and progress. **Built:** the deck (`data/words.js`, `vocab/ids.json`), the databases, the move
+from `hoc-tu-v1`, and backup format 4. Still to come: ways to make entries, meanings, relations and patches (stage 4), and the
+topic graph (stage 5).
 
 ## Lexicon
 A lexicon is one learning direction: an origin language you know and a language you're learning. It owns its vocabulary,
@@ -18,8 +18,8 @@ meaning   { id, entryId, gloss: ["sugar"], explain: "", examples?: [{ text, tran
             level: tagId | null, topic: tagId | null, tags: [tagId], added? }
 tag       { id, kind: "level" | "topic" | "tag", name, parentId?, order?, color?, movedTo? }
 relation  { id, from: meaningId, to: meaningId, type: "synonym" | "antonym" | "related" }
-page      { id, title, text }                      // Markdown. A word's page uses its entry ID; others are random.
-patch     { id, ...only what the user changed }    // the user's changes to a deck meaning or tag
+page      { id, text, title? }                     // Markdown. A word's page uses its entry ID and needs no title; others are random.
+patch     { id, addGloss?, explain?, examples?, level?, topic?, … }   // only what the user changed on a deck meaning or tag
 layout    { [topicId]: { x, y, open } }            // node positions in the topic graph
 progress  { [meaningId]: { s, box, due, seen, right, wrong, last, lapsed? } }   // same shape as v1
 history   { "YYYY-MM-DD": count }                  // same as v1
@@ -61,13 +61,14 @@ fields, so later corrections in the sheet still apply.
 
 ## Storage
 One IndexedDB database per lexicon, plus a small one for app-wide settings. Everything is read into memory at start-up;
-writes touch only changed records. Tested on `file://` in Firefox 160: data survives a restart.
+writes touch only changed records, and review counts are added inside the database so two tabs can't overwrite each other. Tested on `file://` in Firefox 160: data survives a restart.
 
 ## Migration from v1
 1. Download a safety backup.
 2. Copy progress and history unchanged.
-3. Turn notes into pages. If several meanings of one word have notes, join them under a heading for each meaning.
-4. Compare counts before marking the migration as done. On any mismatch, keep using v1 and say so.
+3. Turn notes into pages, and level and topic selections from names into IDs. If several meanings of one word have notes, join them under a heading for each meaning.
+4. Write everything, compare counts and add the "ready" mark in one transaction, so it's all there or not at all. On any failure, keep
+   using v1, say so, and try again at the next start.
 5. Leave `hoc-tu-v1` in place.
 
 Backup format 4 names its lexicon and includes every record type above. Formats 2 and 3 still import, through the same

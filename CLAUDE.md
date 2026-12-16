@@ -10,8 +10,8 @@ Long-term goal: an Obsidian-like app for language learning, with linked notes, c
 |---|---|
 | 1. Split `app.js` into modules | done (branch `modular-foundation`) |
 | 2. Meanings: permanent IDs, date added, one word with several meanings, fairer questions | built (branch `meanings`); left: the user's review of the `(also "…")` and `;` rows |
-| 3. Lexicon storage: IndexedDB, migration, backup format 4 | **next, not started** |
-| 4. Custom levels, custom words, `[[links]]`, relations | planned |
+| 3. Lexicon storage: IndexedDB, migration, backup format 4 | done (branch `lexicon-storage`) |
+| 4. Custom levels, custom words, `[[links]]`, relations | **next, not started** |
 | 5. Topic graph: canvas of topics, filters, colours | planned |
 
 **Before working on a stage, read** `dev-notes/Foundation/Stage overview.md` (the promises P1–P13 between stages) and that stage's note. Game behaviour for meanings is in `dev-notes/Word Relationship Interactions.md`; the record shapes are in `docs/data-model-v2.md`. Features not built yet have notes in `dev-notes/In development/`, including `Date added.md` and `Topic graph.md`. Update the stage's note and this table when one is finished.
@@ -45,21 +45,21 @@ Plain `<script>` files. Each is one IIFE that adds its public functions to `wind
 
 | Layer | Files |
 |---|---|
-| `js/core/` | `dom` ($, esc, toast), `dates`, `events` (on/emit), `storage` (localStorage), `state` (saved data, settings), `audio` |
+| `js/core/` | `dom` ($, esc, toast), `dates`, `events` (on/emit), `storage` (IndexedDB), `state` (saved data in memory, settings), `audio` |
 | `js/languages/` | `vi-tones` (tone-mark helpers) |
 | `js/lexicon/` | `entries` (the words, levels, topics, dates), `meanings` (glosses, `label()`, `conflicts()`) |
 | `js/learning/` | `srs` (strength maths, no DOM), `progress`, `selection` (which words to practise), `answers` (`check()`), `questions` (`buildQuestion()`, `takeRound()`) |
 | `js/games/`, `js/notes/` | `registry`, `session`, one file per game · `notes`, `markdown`, `editor`, `note-window` |
-| `js/backup/` | `backup` (export, import, merge, reminders; no page code) |
+| `js/backup/` | `convert` (old format ↔ new), `records` (check and merge user records), `backup` (export, import, merge, reminders), `migration` (the move from localStorage). No page code. |
 | `js/ui/` | `navigation`, `dialog`, `settings`, `keyboard`, `added-filter`, `home`, `vocabulary-list` (My Lexicon), `stats`, `backup-panel` |
 | `js/app.js` | start-up only |
 
-- **One owner per kind of data:** progress and history → `learning/progress.js`, notes → `notes/notes.js`, settings and meta → `core/state.js`. Others call the owner's functions; `all()` is for reading only.
+- **One owner per kind of data:** progress and history → `learning/progress.js`, pages (notes) → `notes/notes.js`, settings and meta → `core/state.js`. Others call the owner's functions; `all()` is for reading only.
 - **Only `lexicon/entries.js`** reads `window.WORDS`, `window.TAGS` or a word's `level`/`topic`/`added`. Use `entries.all()`, `levelOf(w)`/`topicOf(w)` (IDs), `levelName(w)`/`topicName(w)` (to show), `addedOn(w)`, `addedIn(w, filter)`, and don't keep copies.
 - **Anything worked out from the words** (lookups, caches) must be cleared on the `lexicon:changed` event.
-- **Only `core/storage.js`** knows the `hoc-tu-v1` key.
-- **Don't read saved data while a file loads.** It's empty until `app.js` calls `state.load()`. Adding event listeners is fine.
-- **A lower layer that needs something from a higher one emits an event** (`storage:failed`, `view:show`, `view:shown`, `note:saved`, `backup:exported`).
+- **Only `core/storage.js`** uses IndexedDB or knows the `hoc-tu-v1` key. Owners save with `state.put(store, id, value)`, `state.add()` (counts) and `state.replace()`. Memory changes at once; the returned promise says whether it was saved.
+- **Don't read saved data while a file loads.** It isn't there until `migration.start()` finishes in `app.js`, and the page is `inert` until then. Adding event listeners is fine.
+- **A lower layer that needs something from a higher one emits an event** (`storage:failed`, `state:reloaded`, `view:show`, `view:shown`, `note:saved`, `backup:exported`).
 - New file: add a `<script>` tag in `index.html`, inside its layer. New page: `nav.page(name, render)`.
 - Check with `python3 dev-notes/test-harness/check_structure.py`.
 
@@ -84,15 +84,26 @@ The game must also work when `index.html` is opened directly (`file://`).
 - **Notes are stored as raw Markdown** (Obsidian syntax), never as HTML. They're rendered only for display.
 
 ## Stored data
-localStorage key `hoc-tu-v1`, written by `state.save()` (which returns `false` when storage is full; a red banner then appears):
-- `progress[id] = { s, box, due, seen, right, wrong, last, lapsed? }`, `history["YYYY-MM-DD"] = count`. `s` = stability in days (source of truth); `box` (0–7) is derived from it with `SRS.boxFor`. Old entries without `s` are migrated by `migrateStability()`.
-- `notes[id] = { text, updated }`. `text: ""` marks a deleted note and must be kept so merges don't bring it back. `notes.normalise()` migrates old plain-string notes.
-- `meta = { lastBackup, since, snoozeUntil }` for backup reminders. Call `touch()` after any change the user would want backed up.
-- `settings` (including `hiddenCols` for My Lexicon).
+Two IndexedDB databases, both read into memory at start-up (`state.data`). Only changed records are written.
+- `hoc-tu` → `settings`: whole-app settings (`volume, speed, voice, audio, hiddenCols, strengthView`).
+- `hoc-tu:en-vi` (one per lexicon) → `progress`, `history`, `pages`, `entries`, `meanings`, `relations`, `patches`, `tags`, `layout`, and `settings` (`level` and `cats` as tag IDs, `added, direction, size, pool`, and `meta` for backup reminders). Nothing creates `entries` to `layout` until stages 4 and 5, but storage and backups already handle them.
+- `_info` in each holds `ready` (set once the first fill is complete) and `version` (changes on every write, so other tabs notice).
 
-Backups (Progress → Your data) use `{ app: "hoc-tu", format: 3, exportedAt, progress, history, notes, settings }` (format 3 added `s`/`lapsed`; format 2 still imports). If the shape changes, bump `BACKUP_FORMAT` and keep `readBackup()` able to read older files. Merge is "newest wins": per word by `last`, per note by `updated`, per day by the higher count.
+Shapes: `docs/data-model-v2.md`. Notes to remember:
+- `progress[id] = { s, box, due, seen, right, wrong, last, lapsed? }`, `history["YYYY-MM-DD"] = count`. `s` = stability in days (source of truth); `box` (0–7) is derived from it with `SRS.boxFor`.
+- `pages[id] = { id, text, updated, title?, added?, deleted? }`. **A word's page uses its entry ID** (`entries.pageOf(w)`), so all its meanings share one. A deleted page keeps its record with `text: ""`, so merges don't bring it back.
+- Records the user makes have `added` (set once, never changed), `updated`, and `deleted` when removed.
+- Call `state.touch()` after any change the user would want backed up.
+- **Two tabs:** review counts are added inside the database, and a tab rereads everything when it's returned to or notices another tab's write (`state:reloaded`).
+- **A failed write** stays queued and goes with the next one. The red banner shows until then.
+
+**The move from localStorage** (`backup/migration.js`) happens once: a safety copy downloads, then everything is written in one transaction. `hoc-tu-v1` is never changed or removed. If the move fails, the app runs on the old format and tries again at the next start (`state.usingOld`). If the database won't open *after* the move, the app stops instead of showing the outdated copy.
+
+Backups (Progress → Your data) use `{ app: "hoc-tu", format: 4, lexicon: "en-vi", exportedAt, progress, history, settings, pages, entries, … }`. Formats 2 and 3 still import through `convert.js`, the same code as the move. If the shape changes, bump `BACKUP_FORMAT` and keep `readBackup()` able to read older files. Every record passes through `records.clean()`, which drops unknown fields: **a new field must be added to `SHAPES` there, or backups lose it.** Merge is "newest wins": per word by `last`, per record by `updated`, per day by the higher count, except that `added` keeps the earliest day. An old note never replaces the page of a word with several meanings: it's added under a heading, or skipped if it's already there.
 
 `http://localhost:8000` and `file://` are different origins with separate storage. Backups are the only way to move data between them. On `file://`, Firefox also keeps separate storage for each file path, so moving or renaming the project folder makes saved data seem to disappear: export a backup first.
+
+**Live Server runs unfinished code on the user's real data:** their open tab reloads on every file save. Build anything that changes saved data in a copy of the project outside this folder, and copy it back once it's tested.
 
 ## My Lexicon
 - Columns are listed in `BROWSE_COLS`. To add one, update the `<th>` in `index.html`, the row template in `drawTable()`, add a `#browse-table.hide-cN` CSS rule, and bump the `colspan` of the "Showing first 600" row.
@@ -106,12 +117,12 @@ Strength is a forgetting-curve model (stability `s`, recall `R = 1/(1 + t/9s)`, 
 - **The model never knows game names.** Games declare a task kind (`spot` recognition, `reveal` self-rated recall, `build` assemble from pieces, `produce` type/say from nothing) and report a credit `c` from 0 to 1. Dots and classes (unconfident < 7 days ≤ confident < 30 days ≤ mastered) depend only on `s`.
 - **Adding a game:** create `js/games/<name>.js` that calls `HT.games.add(id, { … })`, and add its `<script>` tag (games appear on the home page in that order). Fields: (`name, icon, blurb, kind, format, skill, render` or `start`, optional `onKey`, `noCards`). `format` says which questions it needs: `flip`, `options`, `typed`, `tones`, `pairs`. The mode card is generated. Use `HT.session` (`play.current`, `play.next()`, `play.feedback()`). Report each answer with `play.record(w, { c, options?, answerLang?, prompt? })`, never by writing `progress` directly. Use the shared scorers: `check()` for typed text, `ok ? 1 : 0` with `options` for choices, `SRS.CONFIG.ratingCredit[q]` for ratings. Guard answer handlers with `play.tooSoon()`. Nothing in `srs.js` should need to change.
 - **New kind of evidence?** Add it to `SRS.CONFIG.kinds` (weight, ceiling, first) rather than special-casing a game. Keep `adjust` for small per-game tweaks (clamped 0.8–1.2).
-- **Changing the point system:** edit numbers in `SRS.CONFIG` (`js/learning/srs.js`) only. Then run `dev-notes/test-harness/s.html?step=unit` (update the expected values there) and re-run the simulation numbers in the dev note. Changing `intervals`, `confidentAt` or `masteredAt` moves everyone's dots and classes, but needs no data migration because they're derived from `s`. Changing the *stored shape* of `progress` needs a migration in `learning/progress.js`, a `readBackup()` update and a `BACKUP_FORMAT` bump.
+- **Changing the point system:** edit numbers in `SRS.CONFIG` (`js/learning/srs.js`) only. Then run `dev-notes/test-harness/s.html?step=unit` (update the expected values there) and re-run the simulation numbers in the dev note. Changing `intervals`, `confidentAt` or `masteredAt` moves everyone's dots and classes, but needs no data migration because they're derived from `s`. Changing the *stored shape* of `progress` needs a conversion in `progress.upgrade()`, a `readBackup()` update and a `BACKUP_FORMAT` bump.
 - **Type it near misses** are scored in `check()` with `TEXT_CREDIT` (hỏi/ngã swap, typo, tones, accents). Credit ≥ `SRS.CONFIG.passCredit` (0.5) counts as right; lower credit is a partial miss with a smaller loss. A one-letter slip that spells another word's real answer (`con cò` for `con bò`) is wrong, not a typo (`isOtherWord()`). Order: right → true but not this one → different word → typo.
 - **Undo** (`Z`) restores the snapshot `grade()` returns; keep `grade()` the only writer of `progress` during play so undo stays correct.
 
 ## Settings menu
-The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `js/ui/settings.js`. To add a setting, add a field there (`key, type: select|toggle|range|button, label, hint?, options|min/max/step/fmt|run, disabled?(), apply?(value)`) and a default for the key in `SETTINGS` (`js/core/state.js`). No HTML is needed, and values are read with `settings.get(key)`, changed with `settings.set({ … })`, and included in backups automatically. Group new things into sections (e.g. Appearance, Your data). Dark mode should swap the CSS variables in `:root` rather than adding per-element rules. Test with `dev-notes/test-harness/set.html`.
+The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `js/ui/settings.js`. To add a setting, add a field there (`key, type: select|toggle|range|button, label, hint?, options|min/max/step/fmt|run, disabled?(), apply?(value)`) and a default for the key in `APP` or `LEXICON` (`js/core/state.js`). No HTML is needed, and values are read with `settings.get(key)`, changed with `settings.set({ … })`, and included in backups automatically. Group new things into sections (e.g. Appearance, Your data). Dark mode should swap the CSS variables in `:root` rather than adding per-element rules. Test with `dev-notes/test-harness/set.html`.
 
 ## Testing changes
 - **Any JS change:** `python3 dev-notes/test-harness/run_all.py .` runs every test page in headless Firefox (about 2 minutes). For a change that shouldn't alter behaviour, also compare with the old version: `git archive HEAD | tar x -C <old dir>`, link `audio` into it, then `run_all.py . --compare <old dir>` must report 0 differences.
@@ -119,6 +130,7 @@ The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `js/ui/set
 - After JS/CSS edits: open the game, try every mode (Flashcards, Multiple choice, Type it, Tone hunter, Match pairs), the My Lexicon and Progress pages, and check the browser console for errors.
 - Open the app with `?dev` to get buttons that push the My Lexicon "Last review" counter forward (display only; offset stored in `hoc-tu-dev-offset`).
 - Meanings, questions and the Added filter: `m.html` steps `rules` (every word in every game), `play`, `added`, `saved`.
+- Storage, the move and backups: `d.html` steps `move`, `broken`, `tabs`, `backup`, `limit`. Test pages must wait for `__hocTu.ready`; `__hocTu.saved()` gives everything in the old format.
 - For notes, also check: typing, Enter/Tab in lists, undo, paste, saving, the "Save your changes?" prompt, and typing with a Vietnamese input method.
 - No Node or Chrome here. Headless Firefox screenshots of scripted test pages work well: see `dev-notes/Reference/Testing.md` and `dev-notes/test-harness/`.
 - After Python edits: `python update.py --no-audio` should print "no changes" on an unchanged sheet, and `python dev-notes/test-harness/test_ids.py` should report 0 failed.

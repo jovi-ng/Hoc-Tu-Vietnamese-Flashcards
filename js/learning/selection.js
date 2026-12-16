@@ -5,8 +5,8 @@
   const { shuffle } = window.Tones, SRS = window.SRS;
   function selectedWords() {
     const s = settings.all();
-    const topics = s.cats ? entries.savedTopics(s.cats) : null;
-    return entries.inLevel(entries.savedLevel(s.level)).filter((w) => (!topics || topics.has(entries.topicOf(w))) && entries.addedIn(w, s.added));
+    const topics = s.cats ? new Set(s.cats) : null;
+    return entries.inLevel(s.level).filter((w) => (!topics || topics.has(entries.topicOf(w))) && entries.addedIn(w, s.added));
   }
   function buildPool(words, size, pool) {
     const n = Number(size);

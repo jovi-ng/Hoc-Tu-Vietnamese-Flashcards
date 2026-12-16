@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="css/style.css" />
 </head>
-<body>
+<body inert><!-- until the saved data has been read: see js/app.js -->
   <header class="topbar">
     <button class="brand" data-nav="home" aria-label="Home">
       <span class="brand-mark">H</span>
@@ -245,7 +245,10 @@
   <script src="js/notes/markdown.js"></script>
   <script src="js/notes/editor.js"></script>
   <script src="js/notes/note-window.js"></script>
+  <script src="js/backup/convert.js"></script>
+  <script src="js/backup/records.js"></script>
   <script src="js/backup/backup.js"></script>
+  <script src="js/backup/migration.js"></script>
   <script src="js/ui/navigation.js"></script>
   <script src="js/ui/dialog.js"></script>
   <script src="js/ui/settings.js"></script>

@@ -25,12 +25,12 @@
     target = null;
     if (opener && document.contains(opener)) opener.focus();
   }
-  function saveNote() {
+  async function saveNote() {
     const id = target.id, text = ed.value.trim(), had = !!notes.text(id);
-    const ok = notes.set(id, text);
+    const saving = notes.set(id, text);
     closeNote();
     events.emit("note:saved", id);                        // My Lexicon refreshes its Notes column
-    if (!ok) return toast("Couldn't save: browser storage is full. Export a backup from the Progress page.");
+    if (!(await saving)) return toast("Couldn't save your note. Export a backup from the Progress page before closing.");
     toast(text ? "Đã lưu! Note saved." : had ? "Note removed." : "Nothing to save.");
   }
   // Leaving edit mode by the overlay, ×, Cancel or Esc: ask first if there are unsaved changes.

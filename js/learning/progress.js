@@ -2,45 +2,37 @@
    The strength maths is in learning/srs.js. */
 (function () {
   "use strict";
-  const HT = window.HocTu, { state, storage, entries } = HT, { save, touch } = state, { dayKey, today } = HT.dates;
+  const HT = window.HocTu, { state, entries } = HT, { touch } = state, { dayKey, today } = HT.dates;
   const SRS = window.SRS;
 
-  // Bring old saved data up to date. Called once by app.js, before anything is shown.
-  function init() {
-    const data = state.data;
-    // Older versions keyed progress by row number; move it to the stable word IDs.
-    (function migrateNumericIds() {
-      const keys = Object.keys(data.progress);
-      if (!keys.length || !keys.every((k) => /^\d{1,5}$/.test(k))) return;
-      const moved = {};
-      keys.forEach((k) => { const w = entries.atRow(+k); if (w) moved[w.id] = data.progress[k]; });
-      data.progress = moved;
-      storage.write(data);
-    })();
-    // Progress from before the stability model only had a Leitner box: give it a stability (due dates are kept).
-    (function migrateStability() {
-      let n = 0;
-      Object.values(data.progress).forEach((p) => { if (p && !(p.s > 0)) { p.s = SRS.sFromBox(p.box); p.box = SRS.boxFor(p.s); n++; } });
-      if (n) storage.write(data);
-    })();
+  // Progress from older versions, brought up to date. Returns a new object; used when old data is moved or imported.
+  function upgrade(old) {
+    const out = {}, keys = Object.keys(old || {});
+    const byRow = keys.length && keys.every((k) => /^\d{1,5}$/.test(k)); // once keyed by row number instead of word ID
+    keys.forEach((k) => {
+      const w = byRow ? entries.atRow(+k) : { id: k }, p = old[k];
+      if (!w || !p || typeof p !== "object") return;
+      out[w.id] = Object.assign({}, p);
+      // From before the stability model there's only a Leitner box: give it a stability (due dates are kept).
+      if (!(p.s > 0)) { out[w.id].s = SRS.sFromBox(p.box); out[w.id].box = SRS.boxFor(out[w.id].s); }
+    });
+    return out;
   }
   const P = (id) => state.data.progress[id];
 
   // o = { kind, c, options?, answerLang?, prompt?, adjust? } (see SRS.update in learning/srs.js).
   // Returns an undo snapshot so a misclick can be taken back.
   function grade(id, o) {
-    const prev = state.data.progress[id], d = today();
+    const prev = P(id), d = today();
     const r = SRS.update(prev, o);
-    state.data.progress[id] = r.p;
     touch();
-    state.data.history[d] = (state.data.history[d] || 0) + 1;
-    save();
+    state.put("progress", id, r.p);
+    state.add("history", d, 1);
     return { id, prev, day: d, ok: r.ok };
   }
   function ungrade(u) {
-    if (u.prev) state.data.progress[u.id] = u.prev; else delete state.data.progress[u.id];
-    if (state.data.history[u.day] > 1) state.data.history[u.day]--; else delete state.data.history[u.day];
-    save();
+    state.put("progress", u.id, u.prev);
+    state.add("history", u.day, -1);
   }
   const isNew = (w) => !P(w.id);
   const isDue = (w) => P(w.id) && P(w.id).due <= Date.now();
@@ -57,19 +49,14 @@
   // ---------- whole-set changes (backups, reset) ----------
   // Take these words' progress and these days' counts from a backup.
   function merge(b, ids, days) {
-    ids.forEach((id) => { state.data.progress[id] = b.progress[id]; });
-    days.forEach((d) => { state.data.history[d] = b.history[d]; });
+    ids.forEach((id) => state.put("progress", id, b.progress[id]));
+    days.forEach((d) => state.put("history", d, b.history[d]));
     if (ids.length || days.length) touch();
-    return save();
   }
-  function replaceAll(progress, history) {
-    state.data.progress = progress;
-    state.data.history = history;
-    return save();
-  }
+  const replaceAll = (progress, history) => state.replace({ progress, history });
 
   HT.progress = {
-    init, get: P, grade, ungrade, isNew, isDue, strength, classOf, streak, merge, replaceAll,
+    upgrade, get: P, grade, ungrade, isNew, isDue, strength, classOf, streak, merge, replaceAll,
     all: () => state.data.progress,    // for reading only
     history: () => state.data.history, // for reading only
     reviewsOn: (day) => state.data.history[day] || 0,

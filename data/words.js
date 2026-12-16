@@ -2409,4 +2409,5 @@ window.TAGS = [{"id":"tcf36725df9","kind":"level","name":"Basic","order":1},
 {"id":"t7be1bca7d1","kind":"topic","name":"Casual Southern speech (sounds native)","parentId":null},
 {"id":"taa0962dd2e","kind":"topic","name":"Common sayings","parentId":null},
 {"id":"td3953f2c93","kind":"topic","name":"Formal & paperwork","parentId":null}];
-window.WORDS_META = {"lexicon": "en-vi", "source": "Vietnamese_Vocabulary.xlsx", "built": "2026-12-16 17:05", "count": 2335};
+window.REMOVED = [];
+window.WORDS_META = {"lexicon": "en-vi", "source": "Vietnamese_Vocabulary.xlsx", "built": "2026-12-16 18:33", "count": 2335};

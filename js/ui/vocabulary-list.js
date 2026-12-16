@@ -152,18 +152,21 @@
 
   const PENCIL = `<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm17.71-10.21a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg>`;
   function noteCell(w) {
-    const n = notes.text(w.id);
+    const n = notes.text(entries.pageOf(w));              // one note per word, shown on each of its meanings
     const mark = n ? `<span class="note-mark has" title="${esc(n.length > 120 ? n.slice(0, 120) + "…" : n)}">Note</span>`
       : `<span class="note-mark" title="No note yet">—</span>`;
     return `<td class="note-cell">${mark}<button class="note-edit" data-note="${esc(w.id)}" title="${n ? "Edit note" : "Add a note"}" aria-label="${n ? "Edit" : "Add"} note for ${esc(w.vi)}">${PENCIL}</button></td>`;
   }
+  let noteRow = null;                                     // the row whose note was opened last
   $("#browse-table").addEventListener("click", (e) => {
     const b = e.target.closest("[data-note]"); if (!b) return;
-    const w = entries.byId(b.dataset.note); if (w) HT.noteWindow.open({ id: w.id, title: w.vi, subtitle: w.en }, b);
+    const w = entries.byId(b.dataset.note); if (!w) return;
+    noteRow = w.id;
+    HT.noteWindow.open({ id: entries.pageOf(w), title: w.vi, subtitle: entries.meaningsOf(w).map((m) => m.en).join(" · ") }, b);
   });
-  events.on("note:saved", (id) => {
+  events.on("note:saved", () => {
     drawTable();                                          // refresh the Notes indicator
-    const btn = $(`.note-edit[data-note="${id}"]`); if (btn) btn.focus();
+    const btn = $(`.note-edit[data-note="${noteRow}"]`); if (btn) btn.focus();
   });
   // Strength column: 7 dots, or the raw score (stability in days) when Settings → Word strength = raw.
   function strengthCell(w) {

@@ -1,26 +1,33 @@
 /* Học Từ — Vietnamese flashcards.
-   Starts the app: loads the saved data, lets each part bring it up to date, then shows the home page.
+   Starts the app: reads the saved data (moving it from the old storage the first time), then shows the home page.
    Plain JavaScript, no build step. How the files fit together: "Code structure" in CLAUDE.md. */
 (function () {
   "use strict";
-  const HT = window.HocTu, { $ } = HT.dom, { state, settings, entries, progress, notes, games, nav, vocabulary } = HT;
-  const levels = entries.levels();
+  const HT = window.HocTu, { $, toast } = HT.dom, { state, settings, entries, progress, games, nav, events, vocabulary } = HT;
+  const levels = entries.levels(), firstLevel = levels.length ? levels[0].id : "All";
+  const stop = (html) => { $("#app").innerHTML = `<div class="panel">${html}</div>`; $(".topbar").inert = true; };
 
-  state.load({ level: levels.length ? levels[0].name : "All" });
-  notes.init();
-  progress.init();
-
-  if (!entries.all().length) {
-    $("#app").innerHTML = `<div class="panel"><h2>No words loaded</h2><p>Run <code>python update.py</code> to create <code>data/words.js</code>.</p></div>`;
-  } else {
-    if (!entries.savedLevel(settings.get("level"))) settings.set({ level: levels.length ? levels[0].name : "All" }, { save: false });
-    nav.show("home");
+  async function start() {
+    const happened = await HT.migration.start({ level: firstLevel });
+    if (happened === "lost") stop("<h2>Your saved data couldn't be opened</h2><p>Nothing has been changed. Close other tabs with Học Từ, then reload this page. If it keeps happening, restart your browser.</p>");
+    else if (!entries.all().length) stop("<h2>No words loaded</h2><p>Run <code>python update.py</code> to create <code>data/words.js</code>.</p>");
+    else {
+      if (!entries.isLevel(settings.get("level"))) settings.set({ level: firstLevel }, { save: false });
+      nav.show("home");
+      if (happened === "moved") toast("Your progress and notes moved to new storage. A safety copy was downloaded.");
+    }
+    document.body.inert = false;                          // index.html starts inert, so nothing can be clicked before the data is there
   }
+  // Another tab changed something: redraw the page, unless it's a practice session.
+  events.on("state:reloaded", () => { if (["home", "browse", "stats"].includes(nav.view)) nav.refresh(nav.view); });
 
-  // Handy for debugging in the console, and used by the test pages.
+  // Handy for debugging in the console, and used by the test pages (wait for ready first).
   window.__hocTu = {
-    check: HT.answers.check, grade: progress.grade, store: state.data, GAMES: games.all(), undoLast: HT.session.undo,
+    ready: start(),
+    check: HT.answers.check, grade: progress.grade, GAMES: games.all(), undoLast: HT.session.undo,
+    get store() { return state.data; },
     get session() { return HT.session.current; },
+    saved: () => HT.convert.toOld(state.data),            // everything in the old format
     daysSince: (vi) => { const w = entries.all().find((x) => x.vi === String(vi).normalize("NFC")); return w ? vocabulary.daysSince(w) : undefined; },
     setDevOffset: vocabulary.setDevOffset,
   };

@@ -3,10 +3,9 @@
   "use strict";
   const HT = window.HocTu, { $, esc, plural } = HT.dom, { today } = HT.dates, { settings, entries, progress, selection, games, nav } = HT;
   const { isNew, isDue, streak } = progress, { sampleVoice } = HT.audio, play = HT.session, SRS = window.SRS;
-  // The selection is saved by name; entries.js turns it into IDs.
   const showAdded = HT.addedFilter.mount($("#opt-added"), { get: () => settings.get("added"), set: (added) => { settings.set({ added }); renderHome(); } });
   function renderHome() {
-    const s = settings.all(), level = entries.savedLevel(s.level);
+    const s = settings.all(), level = s.level;
     $("#streak span").textContent = streak();
     const levels = [{ id: "All", name: "All levels" }, ...entries.levels()];
     $("#levels").innerHTML = levels.map((l) => {
@@ -18,8 +17,8 @@
         <i style="--p:${pct}%"></i></button>`;
     }).join("");
     const cats = entries.topicsFor(level);
-    const sel = s.cats ? entries.savedTopics(s.cats) : null;
-    if (sel) settings.set({ cats: cats.filter((c) => sel.has(c.id)).map(entries.topicToSave) }, { save: false });
+    const sel = s.cats ? new Set(s.cats) : null;
+    if (sel) settings.set({ cats: cats.filter((c) => sel.has(c.id)).map((c) => c.id) }, { save: false });
     const picked = cats.filter((c) => !sel || sel.has(c.id)).length;
     $("#categories").innerHTML = cats.map((c) => {
       const due = entries.inLevel(level).filter((w) => entries.topicOf(w) === c.id && isDue(w)).length;
@@ -48,17 +47,17 @@
   }
   $("#levels").addEventListener("click", (e) => {
     const b = e.target.closest("[data-level]"); if (!b) return;
-    settings.set({ level: entries.levelToSave(b.dataset.level), cats: null }); renderHome();
+    settings.set({ level: b.dataset.level, cats: null }); renderHome();
   });
   $("#categories").addEventListener("click", (e) => {
     const b = e.target.closest("[data-cat]"); if (!b) return;
     const s = settings.all();
-    const all = entries.topicsFor(entries.savedLevel(s.level));
-    let set = s.cats ? entries.savedTopics(s.cats) : null;
+    const all = entries.topicsFor(s.level);
+    let set = s.cats ? new Set(s.cats) : null;
     // first click from "all selected" focuses that one topic
     if (!set) set = new Set([b.dataset.cat]);
     else if (set.has(b.dataset.cat)) set.delete(b.dataset.cat); else set.add(b.dataset.cat);
-    settings.set({ cats: set.size === all.length || set.size === 0 ? null : all.filter((c) => set.has(c.id)).map(entries.topicToSave) });
+    settings.set({ cats: set.size === all.length || set.size === 0 ? null : all.filter((c) => set.has(c.id)).map((c) => c.id) });
     renderHome();
   });
   $("#cat-all").onclick = () => { settings.set({ cats: null }); renderHome(); };
