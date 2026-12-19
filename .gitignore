@@ -13,3 +13,6 @@ Thumbs.db
 
 # Personal Obsidian dev notes (not part of the app)
 dev-notes/
+
+# Pretend data for the practice copy (tools/make_practice_backup.py)
+practice-backup.json

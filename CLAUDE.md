@@ -34,6 +34,7 @@ Decided with the user; don't reopen without a reason:
 ## Layout
 - `vocab/Vietnamese_Vocabulary.xlsx`: source of truth for all words. Each sheet is a level (`1 · Basic`). Column A = Vietnamese, B = English. A row with only column A filled starts a topic (`Family (32)`).
 - `update.py` + `tools/` (`config.py`, `vocab.py`, `ids.py`, `glosses.py`, `audio.py`): rebuild `data/words.js` from the sheet and record audio for new words with VieNeu-TTS.
+- Dev tools in `tools/`: `study.sh` and `dev.sh` (the two addresses, see Stored data), `make_practice_backup.py` (pretend data), `hooks/pre-commit` (the safety gate). `.claude/hooks/protect_files.py` stops Claude from editing `data/words.js`, `data/audio.js` and `vocab/ids.json`.
 - `vocab/ids.json`: permanent IDs of meanings, entries, levels and topics, and the day each word was added. Written by `update.py`; **never hand-edit, delete or rebuild it**.
 - `vocab/topics.json` (optional, doesn't exist yet): `{ "Fruits": "Food" }` gives a topic a parent.
 - `config.json`: user settings (spreadsheet path, voice, audio on/off).
@@ -72,7 +73,10 @@ source .venv/bin/activate          # Python venv (Linux)
 python update.py                   # rebuild words + record audio for new words
 python update.py --no-audio        # rebuild words only (fast; use this when testing)
 python update.py --watch           # auto-update on spreadsheet save
-python -m http.server 8000         # serve the game at http://localhost:8000
+tools/study.sh                     # the study copy at http://127.0.0.1:5500 (real data)
+tools/dev.sh                       # this folder at http://127.0.0.1:8800 (practice data; Live Server uses the same port)
+python3 tools/make_practice_backup.py   # pretend data to import at 8800
+git config core.hooksPath tools/hooks   # turn on the safety gate (once per clone)
 ```
 The game must also work when `index.html` is opened directly (`file://`).
 
@@ -106,7 +110,11 @@ Backups (Progress → Your data) use `{ app: "hoc-tu", format: 4, lexicon: "en-v
 
 `http://localhost:8000` and `file://` are different origins with separate storage. Backups are the only way to move data between them. On `file://`, Firefox also keeps separate storage for each file path, so moving or renaming the project folder makes saved data seem to disappear: export a backup first.
 
-**Live Server runs unfinished code on the user's real data:** their open tab reloads on every file save. Build anything that changes saved data in a copy of the project outside this folder, and copy it back once it's tested.
+**Two addresses, so unfinished code never touches real data:**
+- **Real study data lives at `127.0.0.1:5500`,** served by `tools/study.sh` from `../hoc-tu-study`, a git worktree on branch `study`. It only changes when a tested branch is brought in (`git -C ../hoc-tu-study merge --ff-only <branch>`). The branch must include the storage move (stage 3), or the old code would read `hoc-tu-v1` and ignore the database. **Never open, test or migrate data there.**
+- **Practice data lives at port 8800** (Live Server, or `tools/dev.sh`), with a PRACTICE DATA badge. Load pretend data with `tools/make_practice_backup.py`. Manual checks happen here; automated tests use their own throwaway Firefox profiles.
+- `localhost` and `127.0.0.1` are different origins with separate data.
+- **Before any change to storage, migration or backups, remind the user to export a backup** from the study address.
 
 ## Entry window
 The pencil in My Lexicon calls `wordDetails.openWord(w)`. `data-view` on `#note-overlay` says what's showing:
@@ -141,6 +149,9 @@ Strength is a forgetting-curve model (stability `s`, recall `R = 1/(1 + t/9s)`, 
 The gear (top right) opens a drawer generated from `SETTINGS_MENU` in `js/ui/settings.js`. To add a setting, add a field there (`key, type: select|toggle|range|button, label, hint?, options|min/max/step/fmt|run, disabled?(), apply?(value)`) and a default for the key in `APP` or `LEXICON` (`js/core/state.js`). No HTML is needed, and values are read with `settings.get(key)`, changed with `settings.set({ … })`, and included in backups automatically. Group new things into sections (e.g. Appearance, Your data). Dark mode should swap the CSS variables in `:root` rather than adding per-element rules. Test with `dev-notes/test-harness/set.html`.
 
 ## Testing changes
+- **Safety gate:** every commit runs `tools/hooks/pre-commit`: the structure check, `test_ids.py` (when `tools/`, `update.py` or `vocab/` changed), the sheet rule (the spreadsheet is committed with `vocab/ids.json` and `data/words.js`), and the smoke test (when `js/`, `css/`, `index.html` or `data/` changed). **Never use `git commit --no-verify`. If the safety gate fails, fix the problem or ask the user.**
+- **Quick check:** `python3 dev-notes/test-harness/smoke.py` clicks through every game and page in about 5 seconds.
+- **Backups:** `d.html?step=roundtrip` exports everything saved, wipes, imports and compares the databases store by store. A field the app saves but `SHAPES` doesn't list fails it.
 - **Any JS change:** `python3 dev-notes/test-harness/run_all.py .` runs every test page in headless Firefox (about 2 minutes). For a change that shouldn't alter behaviour, also compare with the old version: `git archive HEAD | tar x -C <old dir>`, link `audio` into it, then `run_all.py . --compare <old dir>` must report 0 differences.
 - Strength/game changes: run `dev-notes/test-harness/s.html` steps `unit`, `play`, `undo`, `browse`, `stats`, `backup`. It POSTs its PASS/FAIL log to `/log`, and `dev-notes/test-harness/logserver.py` saves it to a file, so you get text instead of screenshots (see `dev-notes/Reference/Testing.md`).
 - After JS/CSS edits: open the game, try every mode (Flashcards, Multiple choice, Type it, Tone hunter, Match pairs), the My Lexicon and Progress pages, and check the browser console for errors.

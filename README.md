@@ -13,7 +13,15 @@ A flashcard game built from your Vietnamese vocabulary spreadsheet. It's plain H
    ```
    When VS Code asks whether to use the new `.venv` environment, say yes. You can also pick it from the Python version in the status bar.
    `requirements.txt` includes VieNeu for the Southern voice. If you don't want recorded audio, run `pip install openpyxl` instead.
-3. Right-click `index.html` → **Open with Live Server**.
+3. Right-click `index.html` → **Open with Live Server**. It opens at `http://127.0.0.1:8800`, the **practice address**, with a PRACTICE DATA badge. Load pretend data there with `python3 tools/make_practice_backup.py` (Progress → Your data → import).
+4. Study at the **study address**, `http://127.0.0.1:5500`, served by `tools/study.sh` from a separate, stable copy of the code:
+   ```bash
+   git worktree add -b study ../hoc-tu-study <tested branch>
+   ln -s "$PWD/audio" ../hoc-tu-study/audio
+   tools/study.sh
+   ```
+   Edits in this folder never reach it until you bring in a tested branch: `git -C ../hoc-tu-study merge --ff-only <branch>`. Each address keeps its own progress; backups move data between them.
+5. Turn on the safety gate, which runs quick checks before every commit: `git config core.hooksPath tools/hooks`.
 
 ## Adding words or topics: the whole workflow
 
@@ -109,7 +117,8 @@ Progress is saved in your browser. **Progress → Export** makes a backup.
 vocab/                  your spreadsheet (edit this), and ids.json (written by update.py: don't edit or delete)
 config.json             settings
 update.py               the one command
-tools/                  update.py's helpers (vocab.py reads the sheet, audio.py records)
+tools/                  update.py's helpers (vocab.py reads the sheet, audio.py records), study.sh / dev.sh,
+                        make_practice_backup.py, hooks/pre-commit (the safety gate)
 index.html, css/        the game's page and styling
 js/                     the game's code, one folder per part (games/, notes/, ui/…)
 docs/                   design documents

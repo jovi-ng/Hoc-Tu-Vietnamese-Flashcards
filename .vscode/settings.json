@@ -1,5 +1,7 @@
 {
   "files.encoding": "utf8",
+  // Live Server is the practice address (pretend data). Real study data is at 127.0.0.1:5500, served by tools/study.sh.
+  "liveServer.settings.port": 8800,
   // Live Server reloads the page when the word list changes, but not on every audio file.
   "liveServer.settings.ignoreFiles": [
     ".vscode/**",

@@ -19,6 +19,9 @@
     }
     document.body.inert = false;                          // index.html starts inert, so nothing can be clicked before the data is there
   }
+  // The practice address (port 8800, Live Server) has its own pretend data: say so, so it's never mistaken for the real thing.
+  if (location.port === "8800") document.body.insertAdjacentHTML("beforeend", '<div class="practice-badge" aria-hidden="true">PRACTICE DATA</div>');
+
   // Another tab changed something: redraw the page, unless it's a practice session.
   events.on("state:reloaded", () => { if (["home", "browse", "stats"].includes(nav.view)) nav.refresh(nav.view); });
 
